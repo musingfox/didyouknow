@@ -9,7 +9,7 @@ Needs git and [Bun](https://bun.sh).
 ## Install
 
 The repository is one plugin with one skill, in the Claude Code format, which other agents read too.
-`<source>` is this repository: a local path or its git URL.
+`<source>` is `https://github.com/musingfox/didyouknow.git`.
 
 | Agent | Commands |
 |---|---|

@@ -4,5 +4,7 @@
   "description": "Quiz the person on what agents changed in a repository, from its recent commits",
   "author": {
     "name": "musingfox"
-  }
+  },
+  "repository": "https://github.com/musingfox/didyouknow",
+  "license": "MIT"
 }
