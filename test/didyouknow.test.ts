@@ -3,10 +3,10 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { collect, parseSince } from "../src/collect.ts";
-import { render } from "../src/render.ts";
+import { collect, parseSince } from "../skills/didyouknow/scripts/collect.ts";
+import { render } from "../skills/didyouknow/scripts/render.ts";
 
-const cli = join(import.meta.dir, "../src/cli.ts");
+const cli = join(import.meta.dir, "../skills/didyouknow/scripts/cli.ts");
 let repo: string;
 
 function commit(file: string, message: string, date: Date) {

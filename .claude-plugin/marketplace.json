@@ -1,0 +1,14 @@
+{
+  "name": "didyouknow",
+  "owner": {
+    "name": "musingfox"
+  },
+  "description": "Quiz the person on what agents changed in a repository, from its recent commits",
+  "plugins": [
+    {
+      "name": "didyouknow",
+      "source": "./",
+      "description": "Quiz the person on what agents changed in a repository, from its recent commits"
+    }
+  ]
+}

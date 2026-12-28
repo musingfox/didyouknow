@@ -1,0 +1,33 @@
+# didyouknow
+
+Agents changed your repository. Do you know what you ended up with? didyouknow has your agent read the
+commits of a period and write a quiz about the behaviour and decisions in them. You answer it in a single
+offline HTML page, which ends with a summary of the changes and the ones you missed.
+
+Needs git and [Bun](https://bun.sh).
+
+## Install
+
+The repository is one plugin with one skill, in the Claude Code format, which other agents read too.
+`<source>` is this repository: a local path or its git URL.
+
+| Agent | Commands |
+|---|---|
+| Claude Code | `claude plugin marketplace add <source>`, then `claude plugin install didyouknow@didyouknow` |
+| Codex | `codex plugin marketplace add <source>`, then `codex plugin add didyouknow@didyouknow` |
+| Grok Build | `grok plugin install <source> --trust` |
+| Antigravity CLI | `agy plugin install <source>` |
+| omp | `omp plugin marketplace add <source>`, then `omp plugin install didyouknow@didyouknow` |
+| Any agent that reads `~/.agents/skills` | copy `skills/didyouknow` there |
+
+## Use
+
+Ask the agent: "Use didyouknow to quiz me on this repo's last 7 days."
+
+Name the skill, as above. An agent with many skills installed may show its model only their names, and then
+a plain "quiz me" gets a quiz the agent makes up on its own.
+
+Standing wishes about the questions go in `~/.config/didyouknow/prompt.md`, as plain text.
+
+The agent sends the commits and diffs it reads to its own model provider. The correct answers are only as
+reliable as that agent; every question cites its commits so you can check.

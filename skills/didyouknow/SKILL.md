@@ -1,0 +1,10 @@
+---
+name: didyouknow
+description: Quiz the person on what agents changed in a repository. Reads the commits of a period and produces an interactive HTML quiz about behaviour and decisions, with a summary at the end. Use when the person asks to be quizzed or tested on recent changes, or wonders whether they know what they had agents build ("考我這週的改動", "我到底讓 agent 做了什麼", "do I know what changed"). Not for a plain changelog, commit summary or code review.
+compatibility: Needs git and bun
+---
+
+Run `bun <directory of this SKILL.md>/scripts/cli.ts guide` and follow what it prints. Where it says
+`didyouknow`, run `bun <directory of this SKILL.md>/scripts/cli.ts`.
+
+Use the repository and period the person named, or else the current repository and the last 7 days.
