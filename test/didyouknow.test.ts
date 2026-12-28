@@ -1,0 +1,92 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { collect, parseSince } from "../src/collect.ts";
+import { render } from "../src/render.ts";
+
+const cli = join(import.meta.dir, "../src/cli.ts");
+let repo: string;
+
+function commit(file: string, message: string, date: Date) {
+  writeFileSync(join(repo, file), `${message}\n`);
+  const env = { ...process.env, GIT_AUTHOR_DATE: date.toISOString(), GIT_COMMITTER_DATE: date.toISOString() };
+  execFileSync("git", ["-C", repo, "add", "--", file]);
+  execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-qm", message], { env });
+}
+
+const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000);
+
+beforeAll(() => {
+  repo = mkdtempSync(join(tmpdir(), "didyouknow-"));
+  execFileSync("git", ["-C", repo, "init", "-q"]);
+  commit("old.txt", "old", daysAgo(30));
+  commit("中文.txt", "new subject\n\nwhy it changed", daysAgo(1));
+});
+afterAll(() => rmSync(repo, { recursive: true, force: true }));
+
+test("collect returns only commits in range, with body and file stats", () => {
+  const { commits } = collect(repo, parseSince("7d"));
+  expect(commits).toHaveLength(1);
+  expect(commits[0]).toMatchObject({
+    subject: "new subject",
+    body: "why it changed",
+    files: [{ path: "中文.txt", added: 3, deleted: 0 }],
+  });
+});
+
+test("since accepts durations and dates, and rejects anything else", () => {
+  const now = new Date("2026-01-10T12:00:00Z");
+  expect(parseSince("2w", now).toISOString()).toBe("2025-12-27T12:00:00.000Z");
+  expect(parseSince("2026-01-02", now)).toEqual(new Date(2026, 0, 2));
+  for (const bad of ["yesterday", "2026-02-31", "", "99999999999w"]) expect(() => parseSince(bad, now)).toThrow("--since");
+});
+
+test("an empty range is an error", () => {
+  expect(() => collect(repo, new Date(Date.now() + 1000))).toThrow("No commits");
+});
+
+const quiz = (sha: string) => ({
+  summary: [{ title: "T", detail: "D", commits: [sha] }],
+  questions: [{ question: "Q </script><b>", answer: "right", distractors: ["w1", "w2"], explanation: "E", commits: [sha] }],
+});
+
+test("render embeds the quiz without letting content close the script tag", async () => {
+  const collection = collect(repo, parseSince("7d"));
+  const html = await render(collection, quiz(collection.commits[0]!.sha.slice(0, 7)));
+  expect(html.match(/<\/script>/g)).toHaveLength(1);
+  expect(html).toContain("\\x3c/script>");
+});
+
+test("render rejects commits outside the range and malformed questions", async () => {
+  const collection = collect(repo, parseSince("7d"));
+  const sha = collection.commits[0]!.sha;
+  await expect(render(collection, quiz("deadbeef"))).rejects.toThrow("deadbeef");
+  const noDistractors = quiz(sha);
+  noDistractors.questions[0]!.distractors = [];
+  await expect(render(collection, noDistractors)).rejects.toThrow("questions[0].distractors");
+  const duplicate = quiz(sha);
+  duplicate.questions[0]!.distractors = ["right"];
+  await expect(render(collection, duplicate)).rejects.toThrow("questions[0]");
+  const uncited = quiz(sha);
+  uncited.questions[0]!.commits = [];
+  await expect(render(collection, uncited)).rejects.toThrow("questions[0].commits");
+});
+
+test("CLI pipes collect into render, and fails with a message on bad input", () => {
+  const collected = spawnSync(cli, ["collect", repo, "--since", "7d"], { encoding: "utf8" });
+  expect(collected.status).toBe(0);
+  const commitsPath = join(repo, "commits.json");
+  const quizPath = join(repo, "quiz.json");
+  writeFileSync(commitsPath, collected.stdout);
+  writeFileSync(quizPath, JSON.stringify(quiz(JSON.parse(collected.stdout).commits[0].sha)));
+  const rendered = spawnSync(cli, ["render", commitsPath, quizPath], { encoding: "utf8" });
+  expect(rendered.status).toBe(0);
+  expect(rendered.stdout).toStartWith("<!doctype html>");
+
+  const bad = spawnSync(cli, ["collect", repo, "--since", "soon"], { encoding: "utf8" });
+  expect(bad.status).toBe(1);
+  expect(bad.stdout).toBe("");
+  expect(bad.stderr).toContain("--since");
+});

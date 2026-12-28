@@ -1,0 +1,70 @@
+import { readFile } from "node:fs/promises";
+import { basename } from "node:path";
+import type { Collection } from "./collect.ts";
+
+export async function render(collection: Collection, input: unknown): Promise<string> {
+  const quiz = parseQuiz(input, collection);
+  const data = {
+    repo: basename(collection.repo),
+    since: collection.since,
+    until: collection.until,
+    commitCount: collection.commits.length,
+    ...quiz,
+  };
+  const template = await readFile(new URL("./template.html", import.meta.url), "utf8");
+  const json = JSON.stringify(data).replaceAll("<", "\\x3c");
+  return template.replace("__QUIZ_DATA__", () => json);
+}
+
+function parseQuiz(input: unknown, collection: Collection) {
+  const root = object(input, "quiz");
+  return {
+    summary: list(root.summary, "summary").map((value, i) => {
+      const at = `summary[${i}]`;
+      const item = object(value, at);
+      return {
+        title: text(item.title, `${at}.title`),
+        detail: text(item.detail, `${at}.detail`),
+        commits: citations(item.commits, `${at}.commits`, collection),
+      };
+    }),
+    questions: list(root.questions, "questions").map((value, i) => {
+      const at = `questions[${i}]`;
+      const item = object(value, at);
+      const answer = text(item.answer, `${at}.answer`);
+      const distractors = list(item.distractors, `${at}.distractors`).map((d, j) => text(d, `${at}.distractors[${j}]`));
+      if (new Set([answer, ...distractors]).size !== distractors.length + 1) throw new Error(`${at} has duplicate options`);
+      return {
+        question: text(item.question, `${at}.question`),
+        answer,
+        distractors,
+        explanation: text(item.explanation, `${at}.explanation`),
+        commits: citations(item.commits, `${at}.commits`, collection),
+      };
+    }),
+  };
+}
+
+function citations(value: unknown, at: string, collection: Collection) {
+  return list(value, at).map((entry, i) => {
+    const sha = text(entry, `${at}[${i}]`);
+    const matches = sha.length < 7 ? [] : collection.commits.filter((c) => c.sha.startsWith(sha));
+    if (matches.length !== 1) throw new Error(`${at}[${i}]: "${sha}" does not identify one collected commit (use at least 7 characters)`);
+    return { sha: matches[0]!.sha.slice(0, 10), subject: matches[0]!.subject };
+  });
+}
+
+function object(value: unknown, at: string): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error(`${at} must be an object`);
+  return value as Record<string, unknown>;
+}
+
+function list(value: unknown, at: string): unknown[] {
+  if (!Array.isArray(value) || value.length === 0) throw new Error(`${at} must be a non-empty array`);
+  return value;
+}
+
+function text(value: unknown, at: string): string {
+  if (typeof value !== "string" || value.trim() === "") throw new Error(`${at} must be a non-empty string`);
+  return value;
+}

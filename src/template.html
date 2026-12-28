@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>你知道嗎？</title>
+<style>
+  :root { color-scheme: light dark; --line: light-dark(#d5d5d0, #44443f); --muted: light-dark(#62625c, #a5a59d); --good: light-dark(#17693a, #7fd3a0); --bad: light-dark(#a52a1e, #f29a8e); }
+  * { box-sizing: border-box; }
+  body { margin: 0 auto; max-width: 44rem; padding: 2rem 1.25rem 4rem; font: 1.0625rem/1.7 system-ui, sans-serif; background: light-dark(#fbfbf9, #1b1b19); color: light-dark(#20201d, #ecece6); overflow-wrap: anywhere; }
+  header, .commits { color: var(--muted); font-size: .9rem; }
+  h1 { font-size: 1.4rem; line-height: 1.5; margin: 1.5rem 0; }
+  h2 { font-size: 1.1rem; margin: 2.5rem 0 .5rem; }
+  h3 { font-size: 1rem; margin: 1.5rem 0 0; }
+  h1:focus { outline: none; }
+  p { margin: .5rem 0; white-space: pre-line; }
+  button { font: inherit; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: .5rem; padding: .7rem 1rem; cursor: pointer; }
+  button:hover:enabled { border-color: currentColor; }
+  button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+  .option { display: block; width: 100%; margin: .6rem 0; text-align: left; }
+  .option:disabled { color: inherit; cursor: default; }
+  .option.good { border-color: var(--good); }
+  .option.bad { border-color: var(--bad); }
+  .good strong { color: var(--good); }
+  .bad strong { color: var(--bad); }
+  .commits { padding-left: 1.2rem; }
+  p.commits { padding-left: 0; }
+  .next { margin-top: 1rem; }
+</style>
+<header id="meta"></header>
+<main id="app"></main>
+<script>
+const data = __QUIZ_DATA__;
+const app = document.getElementById("app");
+const missed = [];
+
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+function commitList(commits) {
+  return el("ul", { className: "commits" }, ...commits.map((c) => el("li", {}, el("code", { textContent: c.sha }), " " + c.subject)));
+}
+
+function show(title, ...children) {
+  const heading = el("h1", { textContent: title, tabIndex: -1 });
+  app.replaceChildren(heading, ...children);
+  heading.focus();
+}
+
+function shuffle(items) {
+  for (let i = items.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [items[i], items[j]] = [items[j], items[i]];
+  }
+  return items;
+}
+
+function ask(index) {
+  const q = data.questions[index];
+  const last = index === data.questions.length - 1;
+  const feedback = el("div", { ariaLive: "polite" });
+  const buttons = shuffle([q.answer, ...q.distractors]).map((option) =>
+    el("button", { className: "option", textContent: option, onclick: () => choose(option) }));
+
+  function choose(option) {
+    const correct = option === q.answer;
+    if (!correct) missed.push(q);
+    for (const button of buttons) {
+      button.disabled = true;
+      if (button.textContent === q.answer) button.classList.add("good");
+      else if (button.textContent === option) button.classList.add("bad");
+    }
+    const next = el("button", { className: "next", textContent: last ? "看結果" : "下一題", onclick: () => (last ? finish() : ask(index + 1)) });
+    feedback.append(
+      el("p", { className: correct ? "good" : "bad" }, el("strong", { textContent: correct ? "答對了" : "答錯了" })),
+      el("p", { textContent: q.explanation }),
+      commitList(q.commits),
+      next,
+    );
+    next.focus();
+  }
+
+  show(q.question, el("p", { className: "commits", textContent: `第 ${index + 1} 題，共 ${data.questions.length} 題` }), ...buttons, feedback);
+}
+
+function finish() {
+  const total = data.questions.length;
+  const review = missed.length === 0 ? [] : [
+    el("h2", { textContent: "你不知道的改動" }),
+    ...missed.flatMap((q) => [el("h3", { textContent: q.question }), el("p", { textContent: q.answer }), commitList(q.commits)]),
+  ];
+  show(`答對 ${total - missed.length} 題，共 ${total} 題`,
+    ...review,
+    el("h2", { textContent: "這段時間的改動" }),
+    ...data.summary.flatMap((s) => [el("h3", { textContent: s.title }), el("p", { textContent: s.detail }), commitList(s.commits)]));
+}
+
+const day = (iso) => new Date(iso).toLocaleDateString("zh-Hant");
+document.getElementById("meta").textContent = `${data.repo}：${day(data.since)} 至 ${day(data.until)}，${data.commitCount} 個 commit`;
+ask(0);
+</script>
+</html>
