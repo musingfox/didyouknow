@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { collect, parseSince } from "../src/collect.ts";
@@ -77,8 +77,27 @@ test("render rejects commits outside the range and malformed questions", async (
   await expect(render(collection, uncited)).rejects.toThrow("questions[0].commits");
 });
 
+function printGuide(configHome: string) {
+  const result = spawnSync(cli, ["guide"], { encoding: "utf8", env: { ...process.env, XDG_CONFIG_HOME: configHome } });
+  expect(result.status).toBe(0);
+  return result.stdout;
+}
+
+test("guide adds the person's prompt file after the built-in rules, and ignores a blank one", () => {
+  const base = printGuide(join(repo, "no-config"));
+  const configHome = join(repo, "config");
+  const promptPath = join(configHome, "didyouknow", "prompt.md");
+  mkdirSync(join(configHome, "didyouknow"), { recursive: true });
+  writeFileSync(promptPath, "只考資料格式的變更\n");
+  const customised = printGuide(configHome);
+  expect(customised).toStartWith(base);
+  expect(customised).toEndWith("\n只考資料格式的變更\n");
+  writeFileSync(promptPath, " \n");
+  expect(printGuide(configHome)).toBe(base);
+});
+
 test("the quiz.json example in the guide is accepted by render", async () => {
-  const guide = spawnSync(cli, ["guide"], { encoding: "utf8" }).stdout;
+  const guide = printGuide(join(repo, "no-config"));
   const collection = collect(repo, parseSince("7d"));
   let n = 0;
   const example = guide

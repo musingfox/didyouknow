@@ -1,15 +1,23 @@
 #!/usr/bin/env bun
 import { readFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { collect, parseSince } from "./collect.ts";
 import { render } from "./render.ts";
+
+const PROMPT_PATH = join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "didyouknow", "prompt.md");
 
 const USAGE = `Usage:
   didyouknow guide                                print the instructions an agent follows to write a quiz
   didyouknow collect [repo] [--since 7d]          print the commits in range as JSON
   didyouknow render <commits.json> <quiz.json>    print the quiz as a single HTML file
 
---since takes 12h, 7d, 2w or a date such as 2026-01-31.`;
+--since takes 12h, 7d, 2w or a date such as 2026-01-31.
+
+To change what the quiz asks, write your own instructions in
+${PROMPT_PATH}
+and guide adds them to what the agent reads.`;
 
 async function main() {
   const { values, positionals } = parseArgs({
@@ -20,7 +28,7 @@ async function main() {
   if (values.help) {
     console.log(USAGE);
   } else if (command === "guide" && args.length === 0 && values.since === undefined) {
-    process.stdout.write(await readFile(new URL("./guide.md", import.meta.url), "utf8"));
+    process.stdout.write(await guide());
   } else if (command === "collect" && args.length <= 1) {
     console.log(JSON.stringify(collect(args[0] ?? ".", parseSince(values.since ?? "7d")), null, 2));
   } else if (command === "render" && args.length === 2 && values.since === undefined) {
@@ -29,6 +37,23 @@ async function main() {
   } else {
     throw new Error(USAGE);
   }
+}
+
+async function guide() {
+  const base = await readFile(new URL("./guide.md", import.meta.url), "utf8");
+  const custom = await readFile(PROMPT_PATH, "utf8").catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return "";
+    throw error;
+  });
+  if (custom.trim() === "") return base;
+  return `${base}
+## The person's own instructions
+
+These come from the person and win over "What to ask" where they differ. The steps, the quiz.json format,
+and the rules that every statement is true and exactly one option is right still hold.
+
+${custom.trim()}
+`;
 }
 
 async function readJson(path: string) {
