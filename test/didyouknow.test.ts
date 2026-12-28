@@ -69,9 +69,23 @@ test("render rejects commits outside the range and malformed questions", async (
   const duplicate = quiz(sha);
   duplicate.questions[0]!.distractors = ["right"];
   await expect(render(collection, duplicate)).rejects.toThrow("questions[0]");
+  const obvious = quiz(sha);
+  obvious.questions[0]!.answer = "right, with every detail that only the true option would bother to give";
+  await expect(render(collection, obvious)).rejects.toThrow("gives the answer away");
   const uncited = quiz(sha);
   uncited.questions[0]!.commits = [];
   await expect(render(collection, uncited)).rejects.toThrow("questions[0].commits");
+});
+
+test("the quiz.json example in the guide is accepted by render", async () => {
+  const guide = spawnSync(cli, ["guide"], { encoding: "utf8" }).stdout;
+  const collection = collect(repo, parseSince("7d"));
+  let n = 0;
+  const example = guide
+    .slice(guide.indexOf("    {\n"), guide.lastIndexOf("    }\n") + 6)
+    .replaceAll("<sha>", collection.commits[0]!.sha)
+    .replaceAll('"..."', () => `"text ${n++}"`);
+  expect(await render(collection, JSON.parse(example))).toStartWith("<!doctype html>");
 });
 
 test("CLI pipes collect into render, and fails with a message on bad input", () => {

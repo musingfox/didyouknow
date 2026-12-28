@@ -34,6 +34,8 @@ function parseQuiz(input: unknown, collection: Collection) {
       const answer = text(item.answer, `${at}.answer`);
       const distractors = list(item.distractors, `${at}.distractors`).map((d, j) => text(d, `${at}.distractors[${j}]`));
       if (new Set([answer, ...distractors]).size !== distractors.length + 1) throw new Error(`${at} has duplicate options`);
+      const longest = Math.max(...distractors.map((d) => d.length));
+      if (answer.length > longest * 1.25 + 5) throw new Error(`${at}.answer has ${answer.length} characters but the longest distractor has ${longest}, which gives the answer away; shorten the answer and move detail to the explanation`);
       return {
         question: text(item.question, `${at}.question`),
         answer,
