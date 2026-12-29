@@ -27,11 +27,22 @@
   .next { margin-top: 1rem; }
 </style>
 <header id="meta"></header>
+<div id="unsaved" class="bad" role="alert"></div>
 <main id="app"></main>
 <script>
 const data = __QUIZ_DATA__;
 const app = document.getElementById("app");
 const missed = [];
+const unsaved = [];
+
+async function save(index, option) {
+  try {
+    const response = await fetch(location.href, { method: "POST", body: JSON.stringify({ index, option }), keepalive: true });
+    if (response.ok) return;
+  } catch {}
+  unsaved.push(index + 1);
+  document.getElementById("unsaved").replaceChildren(el("p", {}, el("strong", { textContent: `第 ${unsaved.join("、")} 題的答案沒有記錄下來。可以繼續作答。` })));
+}
 
 function el(tag, props = {}, ...children) {
   const node = Object.assign(document.createElement(tag), props);
@@ -65,6 +76,7 @@ function ask(index) {
     el("button", { className: "option", textContent: option, onclick: () => choose(option) }));
 
   function choose(option) {
+    if (data.record) save(index, option);
     const correct = option === q.answer;
     if (!correct) missed.push(q);
     for (const button of buttons) {

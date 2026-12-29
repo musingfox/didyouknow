@@ -2,21 +2,25 @@ import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
 import type { Collection } from "./collect.ts";
 
-export async function render(collection: Collection, input: unknown): Promise<string> {
-  const quiz = parseQuiz(input, collection);
+export async function render(collection: Collection, input: unknown, record = false): Promise<string> {
+  const { summary, questions } = parseQuiz(input, collection);
+  const short = <T extends { commits: { sha: string; subject: string }[] }>(item: T) =>
+    ({ ...item, commits: item.commits.map((c) => ({ ...c, sha: c.sha.slice(0, 10) })) });
   const data = {
     repo: basename(collection.repo),
     since: collection.since,
     until: collection.until,
     commitCount: collection.commits.length,
-    ...quiz,
+    record,
+    summary: summary.map(short),
+    questions: questions.map(short),
   };
   const template = await readFile(new URL("./template.html", import.meta.url), "utf8");
   const json = JSON.stringify(data).replaceAll("<", "\\x3c");
   return template.replace("__QUIZ_DATA__", () => json);
 }
 
-function parseQuiz(input: unknown, collection: Collection) {
+export function parseQuiz(input: unknown, collection: Collection) {
   const root = object(input, "quiz");
   return {
     summary: list(root.summary, "summary").map((value, i) => {
@@ -52,7 +56,7 @@ function citations(value: unknown, at: string, collection: Collection) {
     const sha = text(entry, `${at}[${i}]`);
     const matches = sha.length < 7 ? [] : collection.commits.filter((c) => c.sha.startsWith(sha));
     if (matches.length !== 1) throw new Error(`${at}[${i}]: "${sha}" does not identify one collected commit (use at least 7 characters)`);
-    return { sha: matches[0]!.sha.slice(0, 10), subject: matches[0]!.subject };
+    return { sha: matches[0]!.sha, subject: matches[0]!.subject };
   });
 }
 

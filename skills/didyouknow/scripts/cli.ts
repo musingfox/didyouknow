@@ -5,19 +5,25 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { collect, parseSince } from "./collect.ts";
 import { render } from "./render.ts";
+import { serve } from "./serve.ts";
 
 const PROMPT_PATH = join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "didyouknow", "prompt.md");
+const STATE_DIR = join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "didyouknow");
 
 const USAGE = `Usage:
   didyouknow guide                                print the instructions an agent follows to write a quiz
   didyouknow collect [repo] [--since 7d]          print the commits in range as JSON
   didyouknow render <commits.json> <quiz.json>    print the quiz as a single HTML file
+  didyouknow serve <commits.json> <quiz.json>     serve the quiz on this machine and record the answers
 
 --since takes 12h, 7d, 2w or a date such as 2026-01-31.
 
 To change what the quiz asks, write your own instructions in
 ${PROMPT_PATH}
-and guide adds them to what the agent reads.`;
+and guide adds them to what the agent reads.
+
+serve records each run in
+${STATE_DIR}/<root commit>/`;
 
 async function main() {
   const { values, positionals } = parseArgs({
@@ -34,6 +40,9 @@ async function main() {
   } else if (command === "render" && args.length === 2 && values.since === undefined) {
     const [commits, quiz] = await Promise.all(args.map(readJson));
     process.stdout.write(await render(commits, quiz));
+  } else if (command === "serve" && args.length === 2 && values.since === undefined) {
+    const [commits, quiz] = await Promise.all(args.map(readJson));
+    console.log(await serve(commits, quiz, STATE_DIR));
   } else {
     throw new Error(USAGE);
   }
