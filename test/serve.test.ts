@@ -73,7 +73,7 @@ test("the CLI prints one URL, records each answer as it arrives, and exits once 
   writeFileSync(commitsPath, JSON.stringify(collection));
   writeFileSync(quizPath, JSON.stringify(quiz));
   const state = stateDir();
-  const child = spawn(cli, ["serve", commitsPath, quizPath], { env: { ...process.env, XDG_STATE_HOME: state } });
+  const child = spawn(cli, ["serve", commitsPath, quizPath], { env: { ...process.env, XDG_STATE_HOME: state, XDG_CONFIG_HOME: work } });
   const exited = new Promise((resolve) => child.on("exit", resolve));
   let out = "";
   const url = await new Promise<string>((resolve) => child.stdout.on("data", (chunk) => (out += chunk).includes("\n") && resolve(out.trim())));
@@ -195,7 +195,7 @@ test("an unwritable state directory or an invalid quiz exits 1 before any URL", 
   writeFileSync(notADirectory, "");
   const run = (content: unknown, state: string) => {
     writeFileSync(quizPath, JSON.stringify(content));
-    return spawnSync(cli, ["serve", commitsPath, quizPath], { encoding: "utf8", timeout: 10_000, env: { ...process.env, XDG_STATE_HOME: state } });
+    return spawnSync(cli, ["serve", commitsPath, quizPath], { encoding: "utf8", timeout: 10_000, env: { ...process.env, XDG_STATE_HOME: state, XDG_CONFIG_HOME: work } });
   };
   for (const [content, state, message] of [[quiz, notADirectory, "Cannot write records"], [{ summary: [] }, stateDir(), "summary"]] as const) {
     const result = run(content, state);
@@ -262,7 +262,7 @@ test("a record that is broken or not one is left out and named on stderr, and th
   const quizPath = join(work, "history-quiz.json");
   writeFileSync(commitsPath, JSON.stringify(collection));
   writeFileSync(quizPath, JSON.stringify(quiz));
-  const child = spawn(cli, ["serve", commitsPath, quizPath], { env: { ...process.env, XDG_STATE_HOME: state } });
+  const child = spawn(cli, ["serve", commitsPath, quizPath], { env: { ...process.env, XDG_STATE_HOME: state, XDG_CONFIG_HOME: work } });
   let err = "";
   child.stderr.on("data", (chunk) => (err += chunk));
   const closed = new Promise((resolve) => child.on("close", resolve));

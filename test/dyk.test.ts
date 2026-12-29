@@ -431,7 +431,7 @@ test("the first run in a terminal asks for the default agent, saves it, and late
   await answer(first.url()!);
   expect(await first.exited()).toBe(0);
   expect(JSON.parse(readFileSync(configPath(f), "utf8"))).toEqual({ agent: "claude" });
-  for (const part of [configPath(f), "--agent overrides it", "delete the file"]) expect(first.screen()).toContain(part);
+  for (const part of [configPath(f), "--agent overrides it", 'remove "agent" there']) expect(first.screen()).toContain(part);
   expect(f.calls()[0].args).toContain("--restricted");
   expect(f.calls()[0].args).toContain("some-model");
 
@@ -472,15 +472,45 @@ test("a second signal while dyk stops, as from a closing terminal, does not keep
   for (const pid of readFileSync(join(f.fake, "pids"), "utf8").split(" ")) expect(() => process.kill(Number(pid), 0)).toThrow();
 });
 
-test("--agent neither asks nor reads or changes the saved default", async () => {
+test("--agent neither asks for, uses nor changes the saved default", async () => {
   const f = fixture(undefined, BOTH);
-  saveConfig(f, "not json");
+  saveConfig(f, '{"agent":"claude"}');
   const run = onTerminal(f, ["--agent", "codex"]);
   await until(() => run.url() !== undefined);
   await answer(run.url()!);
   expect(await run.exited()).toBe(0);
   expect(run.screen()).not.toContain(QUESTION);
-  expect(readFileSync(configPath(f), "utf8")).toBe("not json");
+  expect(run.screen()).not.toContain("Claude Code");
+  expect(readFileSync(configPath(f), "utf8")).toBe('{"agent":"claude"}');
+});
+
+test("the records folder in config.json is used, and kept when the default agent is saved", async () => {
+  const f = fixture(undefined, BOTH);
+  const records = join(f.root, "records");
+  mkdirSync(records);
+  saveConfig(f, JSON.stringify({ records }));
+  const run = onTerminal(f);
+  await run.shows(QUESTION);
+  run.type("1\r");
+  await until(() => run.url() !== undefined);
+  await answer(run.url()!);
+  expect(await run.exited()).toBe(0);
+  expect(JSON.parse(readFileSync(configPath(f), "utf8"))).toEqual({ records, agent: "codex" });
+  expect(readdirSync(records)).toEqual([f.git("rev-parse", "HEAD")]);
+  expect(readdirSync(f.state)).toEqual([]);
+});
+
+test("a records folder that is not there stops dyk before the agent runs", async () => {
+  const f = fixture();
+  const records = join(f.root, "gone");
+  saveConfig(f, JSON.stringify({ records }));
+  for (const args of [[], ["--since", "7d", "--agent", "codex"]]) {
+    const run = start(f, args);
+    expect(await run.exited).toBe(1);
+    expect(run.out.stderr).toContain(records);
+  }
+  expect(f.calls()).toEqual([]);
+  expect(existsSync(records)).toBe(false);
 });
 
 test("a saved agent that is not installed is passed over, and the file is left as it is", async () => {

@@ -6,13 +6,12 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { collect, parseSince, type Collection } from "../skills/didyouknow/scripts/collect.ts";
-import { baseGuide, ownSection, PROMPT_PATH, STATE_DIR } from "../skills/didyouknow/scripts/prompt.ts";
+import { baseGuide, CONFIG_PATH, ownSection, readConfig, recordsDir, STATE_DIR } from "../skills/didyouknow/scripts/prompt.ts";
 import { parseQuiz, render } from "../skills/didyouknow/scripts/render.ts";
 import { serve } from "../skills/didyouknow/scripts/serve.ts";
 import { approvedSection, sharedPrompt } from "../skills/didyouknow/scripts/shared.ts";
 
 const RUNS = 3;
-const CONFIG_PATH = join(dirname(PROMPT_PATH), "config.json");
 
 // Bun prints console.error in red on a terminal, which makes ordinary messages look like errors.
 const say = (message: string) => void process.stderr.write(`${message}\n`);
@@ -23,7 +22,7 @@ Has an agent write a quiz about the repository's recent commits, then serves it 
 
 --agent  who writes the quiz this run: codex, claude, grok, pi, omp, agy or opencode. Without it, dyk uses
          your default agent. The first run in a terminal with several installed asks for it and saves it in
-         ${CONFIG_PATH}; delete that file to be asked again.
+         ${CONFIG_PATH}; remove "agent" there to be asked again.
 --model  the model that agent uses, passed to it unchanged. It does not choose the agent. Without it, the
          agent uses your default model.
 --since  works as in didyouknow collect.
@@ -342,19 +341,8 @@ async function chooseAgent(requested: string | undefined) {
   const command = await askAgent(installed);
   mkdirSync(dirname(CONFIG_PATH), { recursive: true });
   writeFileSync(CONFIG_PATH, `${JSON.stringify({ ...config, agent: command }, null, 2)}\n`);
-  say(`Saved as your default in ${CONFIG_PATH}. --agent overrides it for one run; delete the file to be asked again.`);
+  say(`Saved as your default in ${CONFIG_PATH}. --agent overrides it for one run; remove "agent" there to be asked again.`);
   return chosen(command);
-}
-
-function readConfig(): Record<string, unknown> {
-  try {
-    const config: unknown = JSON.parse(readFileSync(CONFIG_PATH, "utf8"));
-    if (typeof config !== "object" || config === null || Array.isArray(config)) throw new Error("it is not a JSON object");
-    return config as Record<string, unknown>;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
-    throw new Error(`Cannot read ${CONFIG_PATH}: ${(error as Error).message}`);
-  }
 }
 
 async function askAgent(installed: string[]) {
@@ -374,12 +362,14 @@ async function main() {
   });
   if (values.help) return console.log(USAGE);
   if (positionals.length > 1) throw new Error(USAGE);
+  // Before the agent runs, so that a wrong folder costs no quiz.
+  const records = recordsDir();
   const chosen = await chooseAgent(values.agent);
 
-  const collection = collect(positionals[0] ?? ".", values.since === undefined ? { stateDir: STATE_DIR } : parseSince(values.since));
+  const collection = collect(positionals[0] ?? ".", values.since === undefined ? { stateDir: records } : parseSince(values.since));
   const shared = await sharedInstructions(collection.repo);
   const quiz = await writeQuiz(chosen, collection, shared, values.model);
-  await present(collection, quiz);
+  await present(collection, quiz, records);
 }
 
 async function sharedInstructions(repo: string) {
@@ -561,10 +551,10 @@ async function runAgent(command: string, agent: Agent, run: Run, cwd: string, pr
   return output;
 }
 
-async function present(collection: Collection, quiz: unknown) {
+async function present(collection: Collection, quiz: unknown, records: string) {
   let url: string;
   try {
-    url = await serve(collection, quiz, STATE_DIR);
+    url = await serve(collection, quiz, records);
   } catch (error) {
     const path = join(mkdtempSync(join(tmpdir(), "didyouknow-")), "quiz.html");
     writeFileSync(path, await render(collection, quiz));
