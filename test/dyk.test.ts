@@ -12,7 +12,7 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(work, { recursive: true, force: true }));
 
-const AGENTS = { codex: "Codex", claude: "Claude Code" } as const;
+const AGENTS = { codex: "Codex", claude: "Claude Code", grok: "Grok Build" } as const;
 type Agent = keyof typeof AGENTS;
 const ALL = Object.keys(AGENTS) as Agent[];
 const BOTH: Agent[] = ["codex", "claude"];
@@ -43,6 +43,10 @@ const agents = {
   claude: {
     fail: (result) => print("log noise", { type: "result", is_error: true, result }),
     answer: (result, structured_output) => print({ type: "result", is_error: false, ...(structured_output ? { structured_output } : { result }) }),
+  },
+  grok: {
+    fail: (message) => print({ type: "system" }, { type: "result", subtype: "error_during_execution", is_error: true, errors: [message] }),
+    answer: (result) => print({ type: "assistant", message: { content: [{ type: "text", text: "Reading." }] } }, { type: "result", is_error: false, result }),
   },
 };
 const step = JSON.parse(readFileSync(dir + "/plan.json"))[run];
@@ -198,12 +202,24 @@ for (const agent of ALL) {
       expect(call.args.filter((a: string) => a === "--add-dir")).toHaveLength(1);
       expect(value("--add-dir")).toBe(call.work);
     }
+    if (agent === "grok") {
+      expect(call.args).not.toContain("--json-schema");
+      expect(value("--output-format")).toBe("streaming-messages-json");
+      for (const flag of ["-p", "--disable-web-search", "--no-memory", "--no-subagents"]) expect(call.args).toContain(flag);
+      expect(value("--tools")).toBe("read_file,grep,list_dir");
+      expect(value("--disallowed-tools")).toBe("search_tool,use_tool");
+      expect(value("--permission-mode")).toBe("dontAsk");
+      expect(value("--sandbox")).toBe("read-only");
+      expect(call.env.GROK_FOLDER_TRUST).toBe("1");
+      for (const name of ["GROK_CLAUDE_HOOKS_ENABLED", "GROK_CURSOR_MCPS_ENABLED", "GROK_CODEX_SKILLS_ENABLED"]) expect(call.env[name]).toBe("false");
+    }
     expect(call.cwd).toBe(realpathSync(f.repo));
     expect(call.commits.commits.map((c: { subject: string }) => c.subject)).toEqual(["second", "first"]);
     const second = call.changes[call.commits.head];
     expect(second).toContain("second");
     expect(second).toContain("+CHANGED-LINE");
-    expect(call.schema.properties.questions.items.required).toEqual(["question", "answer", "distractors", "explanation", "commits"]);
+    // The prompt alone asks the others for JSON.
+    if (call.schema !== undefined || !["grok"].includes(agent)) expect(call.schema.properties.questions.items.required).toEqual(["question", "answer", "distractors", "explanation", "commits"]);
     for (const part of ["## What to ask", "## Rules that always hold", "## quiz.json", "OWN-WISH", "Traditional Chinese", "as material", "/changes/<sha>.diff"]) expect(call.stdin).toContain(part);
     expect(call.stdin).not.toContain("didyouknow collect");
     expect(call.stdin).not.toContain("didyouknow serve");

@@ -21,7 +21,7 @@ const USAGE = `Usage: dyk [repo] [--agent <agent>] [--model <model>] [--since 7d
 
 Has an agent write a quiz about the repository's recent commits, then serves it and opens it in your browser.
 
---agent  who writes the quiz this run: codex or claude. Without it, dyk uses
+--agent  who writes the quiz this run: codex, claude or grok. Without it, dyk uses
          your default agent. The first run in a terminal with several installed asks for it and saves it in
          ${CONFIG_PATH}; delete that file to be asked again.
 --model  the model that agent uses, passed to it unchanged. It does not choose the agent. Without it, the
@@ -116,6 +116,31 @@ const AGENTS: Record<string, Agent> = {
     },
     error: resultError,
   },
+  grok: {
+    name: "Grok Build",
+    args: ({ model }) => [
+      ...model,
+      // With --json-schema it often answers at once with an invented quiz, without reading anything.
+      "--output-format", "streaming-messages-json",
+      "--tools", "read_file,grep,list_dir",
+      // --tools keeps these two, which reach the person's MCP servers.
+      "--disallowed-tools", "search_tool,use_tool",
+      "--permission-mode", "dontAsk",
+      // Under strict the person's own hooks cannot read their scripts, and a failing Stop hook never lets the run end.
+      "--sandbox", "read-only",
+      "--disable-web-search",
+      "--no-memory",
+      "--no-subagents",
+      "-p",
+    ],
+    env: () => ({
+      GROK_FOLDER_TRUST: "1",
+      ...Object.fromEntries(["CLAUDE", "CURSOR", "CODEX"].flatMap((tool) => ["AGENTS", "RULES", "SKILLS", "HOOKS", "MCPS"].map((kind) => [`GROK_${tool}_${kind}_ENABLED`, "false"]))),
+    }),
+    answer: ({ stdout }) => lastResult(stdout)?.result ?? "",
+    error: resultError,
+    failed: (stdout) => lastResult(stdout)?.is_error === true,
+  },
 };
 
 /** --restricted ignores the person's settings, so only their default model is handed over. */
@@ -139,6 +164,7 @@ function jsonLines(text: string) {
   });
 }
 
+/** Claude Code and Grok Build end with the same kind of line. */
 const lastResult = (stdout: string) => jsonLines(stdout).findLast((line) => line.type === "result");
 
 function resultError(stdout: string): string | undefined {
