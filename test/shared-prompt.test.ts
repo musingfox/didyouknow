@@ -117,6 +117,16 @@ test("an approval is not taken for a quiz record", () => {
   expect(collected.status).toBe(0);
 });
 
+test("a text with invisible characters is left out and cannot be approved", () => {
+  for (const code of [0xe0041, 0x202e, 0x200b, 0xe0100, 0x1b, 0x0d]) {
+    const text = `Ask about${String.fromCodePoint(code)} data.\n`;
+    const { repo, run, guide } = fixture(text);
+    expect(guide()).toContain(`invisible character, U+${code.toString(16).toUpperCase().padStart(4, "0")}`);
+    expect(run(["approve", repo, sha256(text)]).status).toBe(1);
+  }
+  expect(fixture("多考資料格式。\r\n\t- 錯誤處理 🙂\r\n").guide()).toContain("waits for the person's approval");
+});
+
 test("a link, or a repository without a root commit to tie to, is left out", () => {
   const secret = join(work, "secret");
   writeFileSync(secret, "top secret\n");
