@@ -1,12 +1,20 @@
 {
-  "name": "didyouknow",
-  "version": "0.0.0",
-  "private": true,
+  "name": "dyk-quiz",
+  "version": "0.2.0",
+  "description": "Quiz yourself on what agents changed in your repository, from its recent commits",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/musingfox/didyouknow.git"
+  },
   "type": "module",
   "bin": {
-    "didyouknow": "./skills/didyouknow/scripts/cli.ts",
-    "dyk": "./cli/dyk.ts"
+    "dyk": "cli/dyk.ts"
   },
+  "files": [
+    "cli",
+    "skills"
+  ],
   "scripts": {
     "test": "bun test",
     "typecheck": "tsc --noEmit"

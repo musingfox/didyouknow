@@ -23,9 +23,9 @@ The repository is one plugin with one skill, in the Claude Code format, which ot
 ## dyk, from the terminal
 
 `dyk [repo]` has Codex, Claude Code, Grok Build, pi, omp, Antigravity CLI or OpenCode write the quiz without
-an agent session: it asks the agent for the quiz, serves it, and opens it in your browser. It takes `--since`
-as `didyouknow collect` does. It is not published, so run it from a clone: `bun <clone>/cli/dyk.ts <repo>`, or
-`bun link` in the clone to have `dyk` on your PATH.
+an agent session: it asks the agent for the quiz, serves it, and opens it in your browser. Install it with
+`bun add -g dyk-quiz`, or try it once in a repository with `bunx dyk-quiz`. Like the skill, it covers what is
+new since your last finished quiz; `--since` takes `12h`, `7d`, `2w` or a date such as `2026-01-31` instead.
 
 With several installed, the first run in a terminal asks which one to use from now on, and saves the answer in
 `~/.config/didyouknow/config.json` (under `$XDG_CONFIG_HOME` if set); remove `agent` there to be asked again.
