@@ -22,7 +22,8 @@ The repository is one plugin with one skill, in the Claude Code format, which ot
 
 ## Use
 
-Ask the agent: "Use didyouknow to quiz me on this repo's last 7 days."
+Ask the agent: "Use didyouknow to quiz me on this repo's last 7 days." Name no period and the quiz covers
+what is new since your last finished quiz of the repository, or the last 7 days if there is none.
 
 Name the skill, as above. An agent with many skills installed may show its model only their names, and then
 a plain "quiz me" gets a quiz the agent makes up on its own.

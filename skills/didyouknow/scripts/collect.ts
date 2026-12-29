@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
+import { lastFinishedQuiz } from "./serve.ts";
 
 export interface Commit {
   sha: string;
@@ -37,7 +38,8 @@ export function parseSince(value: string, now = new Date()): Date {
   throw new Error(`--since must look like 12h, 7d, 2w or 2026-01-31, got "${value}"`);
 }
 
-export function collect(repoPath: string, since: Date): Collection {
+/** A date, or the directory of quiz records to continue from. */
+export function collect(repoPath: string, from: Date | { stateDir: string }): Collection {
   const until = new Date();
   const git = (...args: string[]) =>
     execFileSync("git", ["-C", repoPath, ...args], { encoding: "utf8", maxBuffer: 1024 ** 3, stdio: ["ignore", "pipe", "pipe"] });
@@ -45,17 +47,53 @@ export function collect(repoPath: string, since: Date): Collection {
   const shallow = git("rev-parse", "--is-shallow-repository").trim() === "true";
   // Histories with several roots need one that every clone agrees on.
   const root = shallow ? null : git("rev-list", "--max-parents=0", head).trim().split("\n").sort()[0]!;
+  const exists = (sha: string) => {
+    try {
+      git("cat-file", "-e", `${sha}^{commit}`);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  // Plain --since stops at the first older commit, which drops commits after a rebase or clock skew.
+  const dated = (date: Date) => [`--since-as-filter=${date.toISOString()}`, head];
+  const repo = resolve(repoPath);
+
+  let since: Date;
+  let revisions: string[];
+  let empty: string;
+  let note: string | undefined;
+  if (from instanceof Date) {
+    since = from;
+    revisions = dated(since);
+    empty = `No commits in ${repo} since ${since.toISOString()}`;
+  } else {
+    const last = root === null ? undefined : lastFinishedQuiz(from.stateDir, root);
+    if (last) {
+      const day = new Date(last.startedAt).toLocaleDateString("sv-SE");
+      since = new Date(last.until);
+      // --cherry-pick leaves out what a rebase or amend only rewrote.
+      revisions = exists(last.head) ? ["--cherry-pick", "--right-only", `${last.head}...${head}`] : dated(since);
+      empty = `No new commits in ${repo} since the quiz of ${day}. Use --since to choose a period.`;
+      note = `Covering what is new since the quiz of ${day}.`;
+    } else {
+      since = parseSince("7d", until);
+      revisions = dated(since);
+      empty = `No finished quiz to start from, and no commits in ${repo} in the last 7 days. Use --since to choose a period.`;
+      note = "No finished quiz to start from: covering the last 7 days.";
+    }
+  }
+
   const output = git(
     "-c", "core.quotePath=false",
     "log", "--no-merges", "--no-renames", "--no-show-signature", "--no-color", "--numstat",
-    // Plain --since stops at the first older commit, which drops commits after a rebase or clock skew.
-    `--since-as-filter=${since.toISOString()}`,
     "--format=%x1e%H%x1f%cI%x1f%s%x1f%b%x1f",
-    head,
+    ...revisions,
   );
   const commits = output.split("\x1e").slice(1).map(parseCommit);
-  if (commits.length === 0) throw new Error(`No commits in ${resolve(repoPath)} since ${since.toISOString()}`);
-  return { repo: resolve(repoPath), root, head, since: since.toISOString(), until: until.toISOString(), commits };
+  if (commits.length === 0) throw new Error(empty);
+  if (note) console.error(note);
+  return { repo, root, head, since: since.toISOString(), until: until.toISOString(), commits };
 }
 
 function parseCommit(record: string): Commit {

@@ -1,7 +1,33 @@
-import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Collection } from "./collect.ts";
 import { parseQuiz, render } from "./render.ts";
+
+export function lastFinishedQuiz(stateDir: string, root: string) {
+  const directory = join(stateDir, root);
+  const unreadable = (path: string, error: unknown) => new Error(`Cannot read ${path}: ${(error as Error).message}. Use --since to choose a period.`);
+  let names: string[];
+  try {
+    names = readdirSync(directory);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw unreadable(directory, error);
+  }
+  let last: { startedAt: string; head: string; until: string } | undefined;
+  for (const name of names.filter((n) => n.endsWith(".json"))) {
+    const path = join(directory, name);
+    try {
+      const { startedAt, finishedAt, head, until } = JSON.parse(readFileSync(path, "utf8"));
+      // head becomes a git argument.
+      const valid = typeof startedAt === "string" && (finishedAt === null || typeof finishedAt === "string") && /^[0-9a-f]{40,64}$/.test(head) && !Number.isNaN(Date.parse(until));
+      if (!valid) throw new Error("not a quiz record");
+      if (finishedAt !== null && (!last || startedAt > last.startedAt)) last = { startedAt, head, until };
+    } catch (error) {
+      throw unreadable(path, error);
+    }
+  }
+  return last;
+}
 
 /** Serves the quiz on loopback, records each answer under stateDir, and returns the page's URL. */
 export async function serve(collection: Collection, input: unknown, stateDir: string, idleMs = 3_600_000) {
