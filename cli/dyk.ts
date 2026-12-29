@@ -21,7 +21,7 @@ const USAGE = `Usage: dyk [repo] [--agent <agent>] [--model <model>] [--since 7d
 
 Has an agent write a quiz about the repository's recent commits, then serves it and opens it in your browser.
 
---agent  who writes the quiz this run: codex, claude, grok, pi, omp or agy. Without it, dyk uses
+--agent  who writes the quiz this run: codex, claude, grok, pi, omp, agy or opencode. Without it, dyk uses
          your default agent. The first run in a terminal with several installed asks for it and saves it in
          ${CONFIG_PATH}; delete that file to be asked again.
 --model  the model that agent uses, passed to it unchanged. It does not choose the agent. Without it, the
@@ -240,6 +240,36 @@ const AGENTS: Record<string, Agent> = {
       const result = agyResult(stdout);
       return result?.status !== "SUCCESS" || (result.structured_output === undefined && result.denied_actions?.length > 0);
     },
+  },
+  opencode: {
+    name: "OpenCode",
+    args: ({ model }) => ["run", ...model, "--agent", "dyk", "--format", "json", "--standalone"],
+    env: ({ work }) => ({
+      // Rules of an agent come after all others, and the last match wins.
+      OPENCODE_CONFIG_CONTENT: JSON.stringify({
+        agents: {
+          dyk: {
+            mode: "primary",
+            permissions: [
+              ["*", "*", "deny"],
+              ...["read", "grep", "glob"].map((action) => [action, "*", "allow"]),
+              ["external_directory", "*", "deny"],
+              ["external_directory", join(realpathSync(work), "*"), "allow"],
+            ].map(([action, resource, effect]) => ({ action, resource, effect })),
+          },
+        },
+        policies: ["mcp.use", "skill.use", "plugin.use"].map((action) => ({ action, resource: "*", effect: "deny" })),
+        snapshots: false,
+      }),
+      OPENCODE_DISABLE_PROJECT_CONFIG: "1",
+      OPENCODE_DISABLE_CLAUDE_CODE: "1",
+    }),
+    answer({ stdout }) {
+      const texts = jsonLines(stdout).filter((event) => event.type === "text");
+      return texts.filter((event) => event.part.messageID === texts.at(-1).part.messageID).map((event) => event.part.text).join("");
+    },
+    error: (stdout) => jsonLines(stdout).findLast((event) => event.type === "error")?.error?.message,
+    failed: (stdout) => jsonLines(stdout).at(-1)?.type === "error",
   },
 };
 

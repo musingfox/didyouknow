@@ -12,7 +12,7 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(work, { recursive: true, force: true }));
 
-const AGENTS = { codex: "Codex", claude: "Claude Code", grok: "Grok Build", pi: "pi", omp: "omp", agy: "Antigravity CLI" } as const;
+const AGENTS = { codex: "Codex", claude: "Claude Code", grok: "Grok Build", pi: "pi", omp: "omp", agy: "Antigravity CLI", opencode: "OpenCode" } as const;
 type Agent = keyof typeof AGENTS;
 const ALL = Object.keys(AGENTS) as Agent[];
 const BOTH: Agent[] = ["codex", "claude"];
@@ -39,6 +39,7 @@ const config = agent === "omp" ? JSON.parse(readFileSync(value("--config"))) : u
 writeFileSync(dir + "/run-" + run + ".json", JSON.stringify({ args, stdin, commits: collection, changes, schema, definition, config, env: process.env, work: dirname(commits), cwd: process.cwd() }));
 const print = (...lines) => lines.forEach((line) => console.log(JSON.stringify(line)));
 const message = (fields) => ({ type: "message_end", message: { role: "assistant", ...fields } });
+const text = (messageID, text) => ({ type: "text", part: { messageID, text } });
 const agents = {
   codex: {
     fail: (message) => print({ type: "error", message }),
@@ -63,6 +64,10 @@ const agents = {
   agy: {
     fail: (error) => print({ event: "result", result: { status: "ERROR", error } }),
     answer: (response, structured_output) => print({ event: "init" }, { event: "result", result: { status: "SUCCESS", response, structured_output } }),
+  },
+  opencode: {
+    fail: (message) => print({ type: "error", error: { message } }),
+    answer: (answer) => print(text("m1", "Reading."), text("m2", answer.slice(0, 9)), text("m2", answer.slice(9)), { type: "step_finish" }),
   },
 };
 const step = JSON.parse(readFileSync(dir + "/plan.json"))[run];
@@ -255,13 +260,27 @@ for (const agent of ALL) {
       for (const rule of ["command(*)", "write_file(*)", "mcp(*)", "read_url(*)", "execute_url(*)"]) expect(permissions.deny).toContain(rule);
       expect(allowNonWorkspaceAccess).toBe(false);
     }
+    if (agent === "opencode") {
+      expect(call.args[0]).toBe("run");
+      expect(call.args).toContain("--standalone");
+      expect(value("--agent")).toBe("dyk");
+      expect(call.env.OPENCODE_DISABLE_PROJECT_CONFIG).toBe("1");
+      expect(call.env.OPENCODE_DISABLE_CLAUDE_CODE).toBe("1");
+      // Without a configured model, OpenCode takes that of the person's last session, which is in their database.
+      expect(call.env.OPENCODE_DB).toBe(f.env.OPENCODE_DB);
+      const { agents, policies } = JSON.parse(call.env.OPENCODE_CONFIG_CONTENT);
+      const { permissions } = agents.dyk;
+      expect(permissions[0]).toEqual({ action: "*", resource: "*", effect: "deny" });
+      expect(permissions.filter((rule: { effect: string }) => rule.effect === "allow").map((rule: { action: string }) => rule.action)).toEqual(["read", "grep", "glob", "external_directory"]);
+      expect(policies.map((policy: { action: string; effect: string }) => `${policy.effect} ${policy.action}`)).toEqual(["deny mcp.use", "deny skill.use", "deny plugin.use"]);
+    }
     expect(call.cwd).toBe(realpathSync(agent === "agy" ? f.tmp : f.repo) + (agent === "agy" ? call.work.slice(call.work.lastIndexOf("/")) : ""));
     expect(call.commits.commits.map((c: { subject: string }) => c.subject)).toEqual(["second", "first"]);
     const second = call.changes[call.commits.head];
     expect(second).toContain("second");
     expect(second).toContain("+CHANGED-LINE");
     // The prompt alone asks the others for JSON.
-    if (call.schema !== undefined || !["grok", "pi"].includes(agent)) expect(call.schema.properties.questions.items.required).toEqual(["question", "answer", "distractors", "explanation", "commits"]);
+    if (call.schema !== undefined || !["grok", "pi", "opencode"].includes(agent)) expect(call.schema.properties.questions.items.required).toEqual(["question", "answer", "distractors", "explanation", "commits"]);
     for (const part of ["## What to ask", "## Rules that always hold", "## quiz.json", "OWN-WISH", "Traditional Chinese", "as material", "/changes/<sha>.diff"]) expect(call.stdin).toContain(part);
     expect(call.stdin).not.toContain("didyouknow collect");
     expect(call.stdin).not.toContain("didyouknow serve");
@@ -361,6 +380,19 @@ test("with both agents installed, dyk asks which one and runs the one named", as
   await answer(await named.url);
   expect(await named.exited).toBe(0);
   expect(f.calls()[0].args).toContain("--restricted");
+});
+
+test("with every agent installed, the question lists them all", async () => {
+  const f = fixture(undefined, ALL);
+  const run = onTerminal(f);
+  await run.shows("from now on? [1-7]");
+  for (const [i, agent] of ALL.entries()) expect(run.screen()).toContain(`${i + 1}) ${AGENTS[agent]}`);
+  run.type("5\r");
+  await until(() => run.url() !== undefined);
+  await answer(run.url()!);
+  expect(await run.exited()).toBe(0);
+  expect(JSON.parse(readFileSync(configPath(f), "utf8"))).toEqual({ agent: "omp" });
+  expect(f.calls()[0].args).toContain("--approval-mode");
 });
 
 test("Claude Code gets the person's default model and nothing else of their settings", async () => {
