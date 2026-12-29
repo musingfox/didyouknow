@@ -1,0 +1,273 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { execFileSync, spawn } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+
+const dyk = join(import.meta.dir, "../cli/dyk.ts");
+let work: string;
+
+beforeAll(() => {
+  work = mkdtempSync(join(tmpdir(), "dyk-test-"));
+});
+afterAll(() => rmSync(work, { recursive: true, force: true }));
+
+// Each run takes the next line of plan.json: what to answer, or how to misbehave.
+const FAKE_CODEX = `#!${process.execPath}
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+const dir = process.env.FAKE_DIR;
+let run = 0;
+while (existsSync(dir + "/run-" + run + ".json")) run++;
+const args = process.argv.slice(2);
+const stdin = await Bun.stdin.text();
+const value = (flag) => args[args.indexOf(flag) + 1];
+const commits = stdin.match(/Read (.*commits\\.json):/)[1];
+writeFileSync(dir + "/run-" + run + ".json", JSON.stringify({ args, stdin, commits: JSON.parse(readFileSync(commits)), schema: JSON.parse(readFileSync(value("--output-schema"))), work: commits }));
+const step = JSON.parse(readFileSync(dir + "/plan.json"))[run];
+if (step.fail) {
+  console.log(JSON.stringify({ type: "error", message: step.fail }));
+  console.error("log noise");
+  process.exit(1);
+}
+if (step.hang) {
+  const child = spawn("sleep", ["60"], { stdio: "inherit" });
+  writeFileSync(dir + "/pids", process.pid + " " + child.pid);
+  await new Promise(() => {});
+}
+writeFileSync(value("--output-last-message"), step.answer.replaceAll("SHA", JSON.parse(readFileSync(commits)).head));
+`;
+
+const good = JSON.stringify({
+  summary: [{ title: "SECRET-TITLE", detail: "SECRET-DETAIL", commits: ["SHA"] }],
+  questions: [{ question: "SECRET-QUESTION", answer: "right", distractors: ["wrong"], explanation: "E", commits: ["SHA"] }],
+});
+const bad = JSON.stringify({ summary: [], questions: [] });
+
+function fixture(plan: object[] = [{ answer: good }]) {
+  const root = mkdtempSync(join(work, "case-"));
+  const [repo, bin, fake, state, config, tmp] = ["repo", "bin", "fake", "state", "config", "tmp"].map((name) => {
+    mkdirSync(join(root, name));
+    return join(root, name);
+  }) as [string, string, string, string, string, string];
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", ...args], { encoding: "utf8" }).trim();
+  git("init", "-q");
+  git("commit", "-q", "--allow-empty", "-m", "first");
+  const script = (name: string, content: string) => {
+    writeFileSync(join(bin, name), content);
+    chmodSync(join(bin, name), 0o755);
+  };
+  script("codex", FAKE_CODEX);
+  for (const name of ["open", "xdg-open"]) script(name, `#!/bin/sh\necho "$1" > "$FAKE_DIR/opened"\n`);
+  writeFileSync(join(fake, "plan.json"), JSON.stringify(plan));
+  const env: Record<string, string> = {
+    ...(process.env as Record<string, string>),
+    PATH: bin + delimiter + process.env.PATH,
+    FAKE_DIR: fake,
+    XDG_STATE_HOME: state,
+    XDG_CONFIG_HOME: config,
+    TMPDIR: tmp,
+  };
+  const calls = () => readdirSync(fake).filter((n) => n.startsWith("run-")).sort().map((n) => JSON.parse(readFileSync(join(fake, n), "utf8")));
+  const share = (text: string) => {
+    mkdirSync(join(repo, ".didyouknow"));
+    writeFileSync(join(repo, ".didyouknow", "prompt.md"), text);
+  };
+  return { root, repo, bin, fake, state, config, tmp, env, git, calls, share };
+}
+
+function start(f: ReturnType<typeof fixture>, args: string[] = []) {
+  const child = spawn(process.execPath, [dyk, ...args], { cwd: f.repo, env: f.env, stdio: ["ignore", "pipe", "pipe"] });
+  const out = { stdout: "", stderr: "" };
+  const url = new Promise<string>((resolve, reject) => {
+    child.stdout.on("data", (chunk) => {
+      out.stdout += chunk;
+      if (out.stdout.includes("\n")) resolve(out.stdout.split("\n")[0]!);
+    });
+    child.on("close", () => reject(new Error(out.stderr)));
+  });
+  url.catch(() => {});
+  child.stderr.on("data", (chunk) => (out.stderr += chunk));
+  const exited = new Promise<number | null>((resolve) => child.on("close", resolve));
+  return { child, out, url, exited };
+}
+
+const answer = (url: string) => fetch(url, { method: "POST", headers: { origin: new URL(url).origin }, body: JSON.stringify({ index: 0, option: "right" }) });
+
+async function until(done: () => boolean) {
+  for (let i = 0; i < 200 && !done(); i++) await Bun.sleep(25);
+  expect(done()).toBe(true);
+}
+
+test("Codex gets the rules and the range, its quiz is served and opened, and nothing of it is printed", async () => {
+  const f = fixture();
+  mkdirSync(join(f.config, "didyouknow"));
+  writeFileSync(join(f.config, "didyouknow", "prompt.md"), "OWN-WISH");
+  const run = start(f, ["--model", "some-model"]);
+  const url = await run.url;
+  await until(() => existsSync(join(f.fake, "opened")));
+  expect(readFileSync(join(f.fake, "opened"), "utf8").trim()).toBe(url);
+  expect((await answer(url)).status).toBe(204);
+  expect(await run.exited).toBe(0);
+
+  const [call] = f.calls();
+  const value = (flag: string) => call.args[call.args.indexOf(flag) + 1];
+  expect(call.args[0]).toBe("exec");
+  expect(call.args.at(-1)).toBe("-");
+  expect(value("--model")).toBe("some-model");
+  expect(value("--sandbox")).toBe("read-only");
+  expect(value("-c")).toBe('approval_policy="never"');
+  expect(call.args).toContain("--ephemeral");
+  expect(call.args).toContain("--ignore-rules");
+  expect(call.args.join(" ")).not.toMatch(/bypass|danger|workspace-write|approve-for-me|--trust/);
+  expect(call.commits.commits.map((c: { subject: string }) => c.subject)).toEqual(["first"]);
+  expect(call.schema.properties.questions.items.required).toEqual(["question", "answer", "distractors", "explanation", "commits"]);
+  for (const part of ["## What to ask", "## Rules that always hold", "## quiz.json", "OWN-WISH", "Traditional Chinese", "as material"]) expect(call.stdin).toContain(part);
+  expect(call.stdin).not.toContain("didyouknow collect");
+  expect(call.stdin).not.toContain("didyouknow serve");
+
+  expect(run.out.stdout).toBe(url + "\n");
+  expect(run.out.stderr).toContain("last 7 days");
+  expect(run.out.stderr).toContain("Codex is writing the quiz… 0s");
+  expect(run.out.stderr).not.toContain("SECRET");
+  expect(readdirSync(f.tmp)).toEqual([]);
+  const directory = join(f.state, "didyouknow", call.commits.root);
+  expect(JSON.parse(readFileSync(join(directory, readdirSync(directory)[0]!), "utf8")).finishedAt).not.toBeNull();
+
+  // The finished quiz is where the next range starts.
+  const again = start(f);
+  expect(await again.exited).toBe(1);
+  expect(again.out.stderr).toContain("No new commits");
+  expect(f.calls()).toHaveLength(1);
+});
+
+test("a refused answer goes back to Codex with the error, and the next one is used", async () => {
+  const f = fixture([{ answer: bad }, { answer: good }]);
+  const run = start(f);
+  await answer(await run.url);
+  expect(await run.exited).toBe(0);
+  const [, second] = f.calls();
+  expect(second.stdin).toContain("summary must be a non-empty array");
+  expect(second.stdin).toContain(bad);
+});
+
+test("after three refused answers dyk fails with the last error", async () => {
+  const f = fixture([{ answer: bad }, { answer: "not json" }, { answer: '{"summary": 1}' }]);
+  const run = start(f);
+  expect(await run.exited).toBe(1);
+  expect(f.calls()).toHaveLength(3);
+  expect(run.out.stderr).toContain("Last error: summary must be a non-empty array");
+  expect(run.out.stdout).toBe("");
+  expect(readdirSync(f.tmp)).toEqual([]);
+});
+
+test("when Codex fails, dyk exits 1 with its message and does not retry", async () => {
+  const f = fixture([{ fail: "The model is not supported" }]);
+  const run = start(f);
+  expect(await run.exited).toBe(1);
+  expect(run.out.stderr).toContain("The model is not supported");
+  expect(run.out.stderr).not.toContain("log noise");
+  expect(f.calls()).toHaveLength(1);
+  expect(readdirSync(f.tmp)).toEqual([]);
+});
+
+test("an unsupported agent and a missing codex are errors", async () => {
+  const f = fixture();
+  const other = start(f, ["--agent", "grok"]);
+  expect(await other.exited).toBe(1);
+  expect(other.out.stderr).toContain("Supported: codex");
+
+  rmSync(join(f.bin, "codex"));
+  symlinkSync(Bun.which("git")!, join(f.bin, "git"));
+  f.env.PATH = f.bin;
+  const missing = start(f, ["--agent", "codex"]);
+  expect(await missing.exited).toBe(1);
+  expect(missing.out.stderr).toContain("Codex is not installed");
+  expect(f.calls()).toEqual([]);
+});
+
+test("Ctrl-C stops Codex and what it started, and leaves no file", async () => {
+  const f = fixture([{ hang: true }]);
+  const run = start(f);
+  const pids = join(f.fake, "pids");
+  await until(() => existsSync(pids) && readFileSync(pids, "utf8").includes(" "));
+  run.child.kill("SIGINT");
+  expect(await run.exited).toBe(130);
+  for (const pid of readFileSync(pids, "utf8").split(" ")) {
+    await until(() => {
+      try {
+        process.kill(Number(pid), 0);
+        return false;
+      } catch {
+        return true;
+      }
+    });
+  }
+  expect(readdirSync(f.tmp)).toEqual([]);
+});
+
+test("without a terminal an unapproved shared prompt is left out, and an approved one is used", async () => {
+  const f = fixture([{ answer: good }, { answer: good }]);
+  f.share("SHARED-TEXT");
+  const run = start(f);
+  await answer(await run.url);
+  await run.exited;
+  expect(run.out.stderr).toContain("no terminal");
+  expect(f.calls()[0].stdin).not.toContain("SHARED-TEXT");
+  expect(f.calls()[0].stdin).not.toContain("prompt.md");
+
+  const hash = new Bun.CryptoHasher("sha256").update("SHARED-TEXT").digest("hex");
+  execFileSync(process.execPath, [join(import.meta.dir, "../skills/didyouknow/scripts/cli.ts"), "approve", f.repo, hash], { env: f.env });
+  const approved = start(f, ["--since", "7d"]);
+  await answer(await approved.url);
+  await approved.exited;
+  expect(f.calls()[1].stdin).toEndWith("\nSHARED-TEXT\n");
+});
+
+for (const [reply, used] of [["y", true], ["", false]] as const) {
+  test(`in a terminal dyk shows the shared prompt and ${used ? "yes approves it" : "no goes on without it"}`, async () => {
+    const f = fixture([{ answer: good }]);
+    f.share("SHARED-LINE-1\nSHARED-LINE-2");
+    let screen = "";
+    let replied = false;
+    let answered = false;
+    const child = Bun.spawn([process.execPath, dyk], {
+      cwd: f.repo,
+      env: f.env,
+      terminal: {
+        data(terminal, data) {
+          screen += new TextDecoder().decode(data);
+          if (!replied && screen.includes("[y/N]")) {
+            replied = true;
+            expect(f.calls()).toEqual([]);
+            terminal.write(reply + "\r");
+          }
+          const url = /http:\/\/127\.0\.0\.1:\d+\/[0-9a-f-]{36}/.exec(screen)?.[0];
+          if (!answered && url) {
+            answered = true;
+            void answer(url);
+          }
+        },
+      },
+    });
+    expect(await child.exited).toBe(0);
+    child.terminal!.close();
+    expect(screen).toContain("SHARED-LINE-2");
+    expect(f.calls()[0].stdin.includes("SHARED-LINE-2")).toBe(used);
+    expect(existsSync(join(f.state, "didyouknow", "approved"))).toBe(used);
+  });
+}
+
+test("when serve cannot run, dyk writes the offline page and says nothing is recorded", async () => {
+  const f = fixture();
+  const shallow = join(f.root, "shallow");
+  f.git("commit", "-q", "--allow-empty", "-m", "second");
+  execFileSync("git", ["clone", "-q", "--depth", "1", `file://${f.repo}`, shallow]);
+  const run = start(f, [shallow]);
+  expect(await run.exited).toBe(0);
+  expect(run.out.stdout).toContain("nothing is recorded");
+  const path = run.out.stdout.trim().split(": ")[1]!;
+  expect(readFileSync(path, "utf8")).toContain('"record":false');
+  expect(existsSync(join(f.fake, "opened"))).toBe(false);
+});
