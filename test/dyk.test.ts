@@ -117,6 +117,32 @@ function start(f: ReturnType<typeof fixture>, args: string[] = []) {
   return { child, out, url, exited };
 }
 
+/** dyk on a pseudo-terminal: what it has shown, how often, and what the person types. */
+function onTerminal(f: ReturnType<typeof fixture>, args: string[] = []) {
+  let screen = "";
+  const child = Bun.spawn([process.execPath, dyk, ...args], {
+    cwd: f.repo,
+    env: f.env,
+    terminal: { data: (_, data) => void (screen += new TextDecoder().decode(data)) },
+  });
+  const shows = (text: string, times = 1) => until(() => screen.split(text).length > times);
+  const type = (input: string) => void child.terminal!.write(input);
+  const url = () => /http:\/\/127\.0\.0\.1:\d+\/[0-9a-f-]{36}/.exec(screen)?.[0];
+  const exited = async () => {
+    const code = await child.exited;
+    child.terminal!.close();
+    return code;
+  };
+  return { shows, type, url, exited, screen: () => screen };
+}
+
+const configPath = (f: ReturnType<typeof fixture>) => join(f.config, "didyouknow", "config.json");
+
+function saveConfig(f: ReturnType<typeof fixture>, content: string) {
+  mkdirSync(join(f.config, "didyouknow"), { recursive: true });
+  writeFileSync(configPath(f), content);
+}
+
 const answer = (url: string) => fetch(url, { method: "POST", headers: { origin: new URL(url).origin }, body: JSON.stringify({ index: 0, option: "right" }) });
 
 async function until(done: () => boolean) {
@@ -174,6 +200,7 @@ for (const agent of BOTH) {
     expect(run.out.stdout).toBe(url + "\n");
     expect(run.out.stderr).toContain("last 7 days");
     expect(run.out.stderr).toContain(`Using ${name}.`);
+    expect(existsSync(configPath(f))).toBe(false);
     expect(run.out.stderr).toContain(`${name} is writing the quiz… 0s`);
     expect(run.out.stderr).not.toContain("SECRET");
     expect(readdirSync(f.tmp)).toEqual([]);
@@ -249,11 +276,119 @@ test("with both agents installed, dyk asks which one and runs the one named", as
     expect(unnamed.out.stderr).toContain("--agent claude");
   }
   expect(f.calls()).toEqual([]);
+  expect(existsSync(configPath(f))).toBe(false);
 
   const named = start(f, ["--agent", "claude"]);
   await answer(await named.url);
   expect(await named.exited).toBe(0);
   expect(f.calls()[0].args).toContain("--restricted");
+});
+
+const QUESTION = "from now on? [1-2]";
+
+test("the first run in a terminal asks for the default agent, saves it, and later runs use it", async () => {
+  const f = fixture([{ answer: good }, { answer: good }, { answer: good }], BOTH);
+  const first = onTerminal(f, ["--model", "some-model"]);
+  await first.shows(QUESTION);
+  expect(first.screen()).toContain("1) Codex");
+  expect(first.screen()).toContain("2) Claude Code");
+  for (const [asked, reply] of ["3", "claude", ""].entries()) {
+    first.type(reply + "\r");
+    await first.shows(QUESTION, asked + 2);
+  }
+  expect(existsSync(configPath(f))).toBe(false);
+  first.type("2\r");
+  await until(() => first.url() !== undefined);
+  await answer(first.url()!);
+  expect(await first.exited()).toBe(0);
+  expect(JSON.parse(readFileSync(configPath(f), "utf8"))).toEqual({ agent: "claude" });
+  for (const part of [configPath(f), "--agent overrides it", "delete the file"]) expect(first.screen()).toContain(part);
+  expect(f.calls()[0].args).toContain("--restricted");
+  expect(f.calls()[0].args).toContain("some-model");
+
+  const later = onTerminal(f, ["--since", "7d"]);
+  await until(() => later.url() !== undefined);
+  await answer(later.url()!);
+  expect(await later.exited()).toBe(0);
+  expect(later.screen()).toContain("Using Claude Code, your default.");
+  expect(later.screen()).not.toContain(QUESTION);
+  expect(f.calls()[1].args).toContain("--restricted");
+  expect(f.calls()[1].args).not.toContain("--model");
+
+  const other = start(f, ["--agent", "codex", "--since", "7d"]);
+  await answer(await other.url);
+  expect(await other.exited).toBe(0);
+  expect(f.calls()[2].args[0]).toBe("exec");
+  expect(JSON.parse(readFileSync(configPath(f), "utf8"))).toEqual({ agent: "claude" });
+});
+
+for (const [key, input, code] of [["Ctrl-C", "\x03", 130], ["the end of input", "\x04", 1]] as const) {
+  test(`${key} at the question exits without saving`, async () => {
+    const f = fixture(undefined, BOTH);
+    const run = onTerminal(f);
+    await run.shows(QUESTION);
+    run.type(input);
+    expect(await run.exited()).toBe(code);
+    expect(existsSync(configPath(f))).toBe(false);
+    expect(f.calls()).toEqual([]);
+  });
+}
+
+test("--agent neither asks nor reads or changes the saved default", async () => {
+  const f = fixture(undefined, BOTH);
+  saveConfig(f, "not json");
+  const run = onTerminal(f, ["--agent", "codex"]);
+  await until(() => run.url() !== undefined);
+  await answer(run.url()!);
+  expect(await run.exited()).toBe(0);
+  expect(run.screen()).not.toContain(QUESTION);
+  expect(readFileSync(configPath(f), "utf8")).toBe("not json");
+});
+
+test("a saved agent that is not installed is passed over, and the file is left as it is", async () => {
+  const f = fixture();
+  saveConfig(f, '{"agent":"claude"}');
+  const run = start(f);
+  await answer(await run.url);
+  expect(await run.exited).toBe(0);
+  expect(run.out.stderr).toContain('"claude", is not installed');
+  expect(run.out.stderr).toContain("Using Codex.");
+  expect(readFileSync(configPath(f), "utf8")).toBe('{"agent":"claude"}');
+});
+
+test("a saved agent that is not supported is asked about again, or listed without a terminal", async () => {
+  const f = fixture(undefined, BOTH);
+  saveConfig(f, '{"agent":"grok"}');
+  const piped = start(f);
+  expect(await piped.exited).toBe(1);
+  expect(piped.out.stderr).toContain('"grok", is not supported');
+  expect(piped.out.stderr).toContain("--agent claude");
+  expect(readFileSync(configPath(f), "utf8")).toBe('{"agent":"grok"}');
+
+  const run = onTerminal(f);
+  await run.shows(QUESTION);
+  run.type("1\r");
+  await until(() => run.url() !== undefined);
+  await answer(run.url()!);
+  expect(await run.exited()).toBe(0);
+  expect(JSON.parse(readFileSync(configPath(f), "utf8"))).toEqual({ agent: "codex" });
+});
+
+test("a config.json that cannot be read or parsed is an error that names it", async () => {
+  const f = fixture(undefined, BOTH);
+  for (const content of ["{", "[]", "null"]) {
+    saveConfig(f, content);
+    const run = onTerminal(f);
+    expect(await run.exited()).toBe(1);
+    expect(run.screen()).toContain(`Cannot read ${configPath(f)}`);
+    expect(readFileSync(configPath(f), "utf8")).toBe(content);
+  }
+  rmSync(configPath(f));
+  mkdirSync(configPath(f));
+  const run = start(f);
+  expect(await run.exited).toBe(1);
+  expect(run.out.stderr).toContain(`Cannot read ${configPath(f)}`);
+  expect(f.calls()).toEqual([]);
 });
 
 test("an unsupported agent, a missing one and none at all are errors", async () => {

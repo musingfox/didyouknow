@@ -2,22 +2,25 @@
 import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { constants, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { collect, parseSince, type Collection } from "../skills/didyouknow/scripts/collect.ts";
-import { baseGuide, ownSection, STATE_DIR } from "../skills/didyouknow/scripts/prompt.ts";
+import { baseGuide, ownSection, PROMPT_PATH, STATE_DIR } from "../skills/didyouknow/scripts/prompt.ts";
 import { parseQuiz, render } from "../skills/didyouknow/scripts/render.ts";
 import { serve } from "../skills/didyouknow/scripts/serve.ts";
 import { approvedSection, sharedPrompt } from "../skills/didyouknow/scripts/shared.ts";
 
 const RUNS = 3;
+const CONFIG_PATH = join(dirname(PROMPT_PATH), "config.json");
 
 const USAGE = `Usage: dyk [repo] [--agent codex|claude] [--model <model>] [--since 7d]
 
 Has an agent write a quiz about the repository's recent commits, then serves it and opens it in your browser.
 
---agent  who writes the quiz: codex (Codex) or claude (Claude Code). Needed only when both are installed.
+--agent  who writes the quiz this run: codex (Codex) or claude (Claude Code). Without it, dyk uses your
+         default agent. The first run in a terminal with both installed asks for it and saves it in
+         ${CONFIG_PATH}; delete that file to be asked again.
 --model  the model that agent uses, passed to it unchanged. It does not choose the agent. Without it, Codex
          takes the model from your configuration and Claude Code uses its own default.
 --since  works as in didyouknow collect.
@@ -114,21 +117,61 @@ function jsonLines(text: string) {
 
 const claudeResult = (stdout: string) => jsonLines(stdout).findLast((line) => line.type === "result");
 
-function chooseAgent(requested: string | undefined) {
+async function chooseAgent(requested: string | undefined) {
   const supported = Object.keys(AGENTS);
   const names = supported.map((command) => `${AGENTS[command]!.name} (${command})`).join(" and ");
+  const chosen = (command: string) => ({ command, agent: AGENTS[command]! });
   if (requested !== undefined) {
     if (!supported.includes(requested)) throw new Error(`Unsupported agent "${requested}". Supported: ${supported.join(", ")}`);
     if (!Bun.which(requested)) throw new Error(`${AGENTS[requested]!.name} is not installed: there is no ${requested} command on PATH.`);
-    return { command: requested, agent: AGENTS[requested]! };
+    return chosen(requested);
   }
-  const [command, ...others] = supported.filter((name) => Bun.which(name));
-  if (command === undefined) throw new Error(`No supported agent is installed. dyk works with ${names}.`);
-  if (others.length > 0) {
-    throw new Error(`Several agents are installed. Choose one:\n${[command, ...others].map((name) => `  --agent ${name}   ${AGENTS[name]!.name}`).join("\n")}`);
+  const config = readConfig();
+  const installed = supported.filter((command) => Bun.which(command));
+  const saved = config.agent;
+  if (saved !== undefined) {
+    if (typeof saved === "string" && installed.includes(saved)) {
+      console.error(`Using ${AGENTS[saved]!.name}, your default.`);
+      return chosen(saved);
+    }
+    const known = typeof saved === "string" && supported.includes(saved);
+    console.error(`The default agent in ${CONFIG_PATH}, ${JSON.stringify(saved)}, is not ${known ? "installed" : "supported"}.`);
   }
-  console.error(`Using ${AGENTS[command]!.name}.`);
-  return { command, agent: AGENTS[command]! };
+  const [only, ...others] = installed;
+  if (only === undefined) throw new Error(`No supported agent is installed. dyk works with ${names}.`);
+  if (others.length === 0) {
+    console.error(`Using ${AGENTS[only]!.name}.`);
+    return chosen(only);
+  }
+  if (!process.stdin.isTTY || !process.stderr.isTTY) {
+    throw new Error(`Several agents are installed. Choose one:\n${installed.map((command) => `  --agent ${command}   ${AGENTS[command]!.name}`).join("\n")}`);
+  }
+  const command = await askAgent(installed);
+  mkdirSync(dirname(CONFIG_PATH), { recursive: true });
+  writeFileSync(CONFIG_PATH, `${JSON.stringify({ ...config, agent: command }, null, 2)}\n`);
+  console.error(`Saved as your default in ${CONFIG_PATH}. --agent overrides it for one run; delete the file to be asked again.`);
+  return chosen(command);
+}
+
+function readConfig(): Record<string, unknown> {
+  try {
+    const config: unknown = JSON.parse(readFileSync(CONFIG_PATH, "utf8"));
+    if (typeof config !== "object" || config === null || Array.isArray(config)) throw new Error("it is not a JSON object");
+    return config as Record<string, unknown>;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+    throw new Error(`Cannot read ${CONFIG_PATH}: ${(error as Error).message}`);
+  }
+}
+
+async function askAgent(installed: string[]) {
+  console.error(`Several agents are installed:\n${installed.map((command, i) => `  ${i + 1}) ${AGENTS[command]!.name}`).join("\n")}`);
+  for (;;) {
+    const reply = await ask(`Which one should dyk use from now on? [1-${installed.length}] `);
+    if (reply === undefined) throw new Error("\nNo agent chosen.");
+    const command = installed.find((_, i) => reply.trim() === String(i + 1));
+    if (command !== undefined) return command;
+  }
 }
 
 async function main() {
@@ -138,7 +181,7 @@ async function main() {
   });
   if (values.help) return console.log(USAGE);
   if (positionals.length > 1) throw new Error(USAGE);
-  const chosen = chooseAgent(values.agent);
+  const chosen = await chooseAgent(values.agent);
 
   const collection = collect(positionals[0] ?? ".", values.since === undefined ? { stateDir: STATE_DIR } : parseSince(values.since));
   const shared = await sharedInstructions(collection.repo);
@@ -159,17 +202,18 @@ async function sharedInstructions(repo: string) {
       return "";
     }
     console.error(`This repository has a shared prompt you have not approved, ${shared.path}:\n\n${shared.text}\n`);
-    if (!/^y(es)?$/i.test((await ask("Use it to write the quiz? [y/N] ")).trim())) return "";
+    if (!/^y(es)?$/i.test((await ask("Use it to write the quiz? [y/N] "))?.trim() ?? "")) return "";
     shared.approve();
   }
   return approvedSection(shared);
 }
 
+/** undefined when the input ends instead. */
 function ask(question: string) {
   const terminal = createInterface({ input: process.stdin, output: process.stderr });
-  return new Promise<string>((resolve) => {
+  return new Promise<string | undefined>((resolve) => {
     terminal.on("SIGINT", () => process.exit(130));
-    terminal.on("close", () => resolve(""));
+    terminal.on("close", () => resolve(undefined));
     terminal.question(question, (answer) => {
       resolve(answer);
       terminal.close();
@@ -177,7 +221,7 @@ function ask(question: string) {
   });
 }
 
-async function writeQuiz({ command, agent }: ReturnType<typeof chooseAgent>, collection: Collection, shared: string, model: string | undefined) {
+async function writeQuiz({ command, agent }: Awaited<ReturnType<typeof chooseAgent>>, collection: Collection, shared: string, model: string | undefined) {
   let interrupted: NodeJS.Signals | undefined;
   let stop: (() => void) | undefined;
   const interrupt = (signal: NodeJS.Signals) => {

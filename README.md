@@ -27,8 +27,9 @@ write the quiz without an agent session: it asks the agent for the quiz, serves 
 browser. It takes `--since` as `didyouknow collect` does. It is not published, so run it from a clone:
 `bun <clone>/cli/dyk.ts <repo>`, or `bun link` in the clone to have `dyk` on your PATH.
 
-`--agent codex` or `--agent claude` chooses who writes the quiz. With only one of the two installed, you can
-leave it out.
+With both installed, the first run in a terminal asks which one to use from now on, and saves the answer in
+`~/.config/didyouknow/config.json` (under `$XDG_CONFIG_HOME` if set); delete that file to be asked again.
+`--agent codex` or `--agent claude` overrides it for one run. With only one installed, dyk uses that one.
 
 `--model` chooses the model of that agent and is passed to it unchanged; it does not choose the agent. An
 example is `dyk --agent claude --model sonnet`. Without it, Codex takes the model from your configuration,
