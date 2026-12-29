@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { constants, tmpdir } from "node:os";
+import { constants, homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
@@ -24,8 +24,8 @@ Has an agent write a quiz about the repository's recent commits, then serves it 
 --agent  who writes the quiz this run: codex (Codex) or claude (Claude Code). Without it, dyk uses your
          default agent. The first run in a terminal with both installed asks for it and saves it in
          ${CONFIG_PATH}; delete that file to be asked again.
---model  the model that agent uses, passed to it unchanged. It does not choose the agent. Without it, Codex
-         takes the model from your configuration and Claude Code uses its own default.
+--model  the model that agent uses, passed to it unchanged. It does not choose the agent. Without it, the
+         agent uses your default model.
 --since  works as in didyouknow collect.
 
 For example: dyk --agent claude --model sonnet`;
@@ -94,6 +94,7 @@ const AGENTS: Record<string, Agent> = {
       "--tools", "Read,Grep,Glob",
       "--permission-mode", "dontAsk",
       "--add-dir", work,
+      ...claudeDefaultModel(),
     ],
     answer({ stdout }) {
       const result = claudeResult(stdout);
@@ -106,6 +107,16 @@ const AGENTS: Record<string, Agent> = {
     },
   },
 };
+
+/** --restricted ignores the person's settings, so only their default model is handed over. */
+function claudeDefaultModel() {
+  try {
+    const { model } = JSON.parse(readFileSync(join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "settings.json"), "utf8"));
+    return typeof model === "string" ? ["--settings", JSON.stringify({ model })] : [];
+  } catch {
+    return [];
+  }
+}
 
 function jsonLines(text: string) {
   return text.split("\n").flatMap((line) => {

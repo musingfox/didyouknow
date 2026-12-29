@@ -32,12 +32,12 @@ With both installed, the first run in a terminal asks which one to use from now 
 `--agent codex` or `--agent claude` overrides it for one run. With only one installed, dyk uses that one.
 
 `--model` chooses the model of that agent and is passed to it unchanged; it does not choose the agent. An
-example is `dyk --agent claude --model sonnet`. Without it, Codex takes the model from your configuration,
-while Claude Code, which runs without your settings, uses its own default.
+example is `dyk --agent claude --model sonnet`. Without it, the agent uses your default model. When a
+model cannot be used, dyk shows the agent's own message.
 
 Codex runs in a read-only sandbox, with your configuration. Claude Code gets no tool that writes or runs
-commands, only Read, Grep and Glob, confined to the repository and dyk's temporary files. It runs without your
-settings, hooks, plugins, MCP servers and CLAUDE.md, or the repository's; settings your organization manages
+commands, only Read, Grep and Glob, confined to the repository and dyk's temporary files. Apart from
+your default model, it runs without your settings, hooks, plugins, MCP servers and CLAUDE.md, or the repository's; settings your organization manages
 still apply.
 
 ## Use

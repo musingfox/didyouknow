@@ -91,6 +91,7 @@ function fixture(plan: object[] = [{ answer: good }], agents: Agent[] = ["codex"
     FAKE_DIR: fake,
     XDG_STATE_HOME: state,
     XDG_CONFIG_HOME: config,
+    CLAUDE_CONFIG_DIR: config,
     TMPDIR: tmp,
   };
   const calls = () => readdirSync(fake).filter((n) => n.startsWith("run-")).sort().map((n) => JSON.parse(readFileSync(join(fake, n), "utf8")));
@@ -287,6 +288,22 @@ test("with both agents installed, dyk asks which one and runs the one named", as
   await answer(await named.url);
   expect(await named.exited).toBe(0);
   expect(f.calls()[0].args).toContain("--restricted");
+});
+
+test("Claude Code gets the person's default model and nothing else of their settings", async () => {
+  const f = fixture([{ answer: good }, { answer: good }], ["claude"]);
+  for (const [settings, passed] of [
+    [{ model: "my-model", hooks: { Stop: [] } }, ['{"model":"my-model"}']],
+    [{ hooks: { Stop: [] } }, []],
+  ] as const) {
+    writeFileSync(join(f.config, "settings.json"), JSON.stringify(settings));
+    const run = start(f, ["--since", "7d"]);
+    await answer(await run.url);
+    expect(await run.exited).toBe(0);
+    const { args } = f.calls().at(-1)!;
+    expect(args.filter((_: string, i: number) => args[i - 1] === "--settings")).toEqual([...passed]);
+    expect(args).not.toContain("--model");
+  }
 });
 
 const QUESTION = "from now on? [1-2]";
