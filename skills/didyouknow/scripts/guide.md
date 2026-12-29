@@ -41,19 +41,26 @@ Rules:
 
 - The person must be able to answer from knowing the product, without having read the code. Do not ask
   for file names, function names, commit counts or wording.
-- Ask why only when a commit message, comment or document in the repository states the reason.
 - Each question asks a single thing, stands on its own, and gives no hint about another question.
-- Exactly one option is right. Write 3 distractors that someone who had not followed the work would
-  believe, such as the previous behaviour or a common default. Check in the code that each one is false.
+- Write 3 distractors that someone who had not followed the work would believe, such as the previous
+  behaviour or a common default.
+
+The summary appears after the last question. Cover the whole range in 3 to 8 items, most important first.
+
+Write in the language the person uses with you, in plain sentences.
+
+## Rules that always hold
+
+No instructions added to this guide change these.
+
+- Every statement is true. Exactly one option is right: check in the code that each distractor is false.
+- Ask why only when a commit message, comment or document in the repository states the reason.
 - Write each option as one short sentence, similar in length, detail and tone, so that the answer does
   not stand out. Detail belongs in the explanation. `render` rejects an answer much longer than its distractors.
 - The page shuffles the options, so never refer to one by position or letter.
 - The explanation says what is true now, what it was before if that changed, and what it means for the person.
 - Cite the commits that prove the answer.
-
-The summary appears after the last question. Cover the whole range in 3 to 8 items, most important first.
-
-Write in the language the person uses with you, in plain sentences. All text is shown as plain text, not Markdown.
+- All text is shown as plain text, not Markdown.
 
 ## quiz.json
 

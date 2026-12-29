@@ -38,15 +38,19 @@ export function parseSince(value: string, now = new Date()): Date {
   throw new Error(`--since must look like 12h, 7d, 2w or 2026-01-31, got "${value}"`);
 }
 
+/** null in a shallow clone. Histories with several roots need one that every clone agrees on. */
+export function rootCommit(git: (...args: string[]) => string, head: string) {
+  if (git("rev-parse", "--is-shallow-repository").trim() === "true") return null;
+  return git("rev-list", "--max-parents=0", head).trim().split("\n").sort()[0]!;
+}
+
 /** A date, or the directory of quiz records to continue from. */
 export function collect(repoPath: string, from: Date | { stateDir: string }): Collection {
   const until = new Date();
   const git = (...args: string[]) =>
     execFileSync("git", ["-C", repoPath, ...args], { encoding: "utf8", maxBuffer: 1024 ** 3, stdio: ["ignore", "pipe", "pipe"] });
   const head = git("rev-parse", "--verify", "HEAD").trim();
-  const shallow = git("rev-parse", "--is-shallow-repository").trim() === "true";
-  // Histories with several roots need one that every clone agrees on.
-  const root = shallow ? null : git("rev-list", "--max-parents=0", head).trim().split("\n").sort()[0]!;
+  const root = rootCommit(git, head);
   const exists = (sha: string) => {
     try {
       git("cat-file", "-e", `${sha}^{commit}`);
