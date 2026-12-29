@@ -35,7 +35,7 @@ function fixture() {
 }
 
 function run(repo: string, state: string, ...args: string[]) {
-  const result = spawnSync(cli, ["collect", repo, ...args], { encoding: "utf8", env: { ...process.env, XDG_STATE_HOME: state } });
+  const result = spawnSync(cli, ["collect", repo, ...args], { encoding: "utf8", env: { ...process.env, XDG_STATE_HOME: state, XDG_CONFIG_HOME: work } });
   const collection: Collection | undefined = result.status === 0 ? JSON.parse(result.stdout) : undefined;
   return { ...result, collection, subjects: collection?.commits.map((c) => c.subject).sort() };
 }

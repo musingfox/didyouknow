@@ -2,7 +2,7 @@
 import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { collect, parseSince } from "./collect.ts";
-import { baseGuide, ownSection, PROMPT_PATH, STATE_DIR } from "./prompt.ts";
+import { baseGuide, CONFIG_PATH, ownSection, PROMPT_PATH, recordsDir, STATE_DIR } from "./prompt.ts";
 import { render } from "./render.ts";
 import { serve } from "./serve.ts";
 import { approve, sharedSection } from "./shared.ts";
@@ -26,7 +26,9 @@ only after you approved that exact text. This guards against changes you have no
 that ignores its instructions.
 
 serve records each run in
-${STATE_DIR}/<root commit>/`;
+${STATE_DIR}/<root commit>/
+To keep the records in another folder, name it as "records" in
+${CONFIG_PATH}`;
 
 async function main() {
   const { values, positionals } = parseArgs({
@@ -41,13 +43,13 @@ async function main() {
   } else if (command === "approve" && args.length === 2 && values.since === undefined) {
     console.log(`Approved ${approve(args[0]!, args[1]!, STATE_DIR)}`);
   } else if (command === "collect" && args.length <= 1) {
-    console.log(JSON.stringify(collect(args[0] ?? ".", values.since === undefined ? { stateDir: STATE_DIR } : parseSince(values.since)), null, 2));
+    console.log(JSON.stringify(collect(args[0] ?? ".", values.since === undefined ? { stateDir: recordsDir() } : parseSince(values.since)), null, 2));
   } else if (command === "render" && args.length === 2 && values.since === undefined) {
     const [commits, quiz] = await Promise.all(args.map(readJson));
     process.stdout.write(await render(commits, quiz));
   } else if (command === "serve" && args.length === 2 && values.since === undefined) {
     const [commits, quiz] = await Promise.all(args.map(readJson));
-    console.log(await serve(commits, quiz, STATE_DIR));
+    console.log(await serve(commits, quiz, recordsDir()));
   } else {
     throw new Error(USAGE);
   }

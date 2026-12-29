@@ -28,7 +28,7 @@ as `didyouknow collect` does. It is not published, so run it from a clone: `bun 
 `bun link` in the clone to have `dyk` on your PATH.
 
 With several installed, the first run in a terminal asks which one to use from now on, and saves the answer in
-`~/.config/didyouknow/config.json` (under `$XDG_CONFIG_HOME` if set); delete that file to be asked again.
+`~/.config/didyouknow/config.json` (under `$XDG_CONFIG_HOME` if set); remove `agent` there to be asked again.
 `--agent` with `codex`, `claude`, `grok`, `pi`, `omp`, `agy` or `opencode` overrides it for one run. With only one
 installed, dyk uses that one.
 
@@ -63,6 +63,18 @@ The agent serves the page on your own machine with `didyouknow serve`, and your 
 page lists the earlier quizzes of the same repository from those local records; open one to see the questions
 you answered, your choices and the right answers. When the agent cannot serve, you get a single offline HTML
 file instead, with no history in it, and nothing is recorded.
+
+To keep the records elsewhere, such as in a folder that iCloud Drive or Dropbox syncs between your computers,
+create that folder and name it in `~/.config/didyouknow/config.json` on each of them:
+
+```json
+{ "records": "~/Dropbox/didyouknow" }
+```
+
+Have the sync client keep that folder downloaded, because a record that is only online may fail to open.
+Earlier records do not move by themselves: move the folders named after a root commit there. The records hold
+the questions and answers about your code, so whoever can read that folder can read those. Approvals of shared
+prompts stay on each computer.
 
 Standing wishes about the questions go in `~/.config/didyouknow/prompt.md`, as plain text. A team can share
 its own in `.didyouknow/prompt.md` at the top of the repository. Your agent shows you that text and asks before
