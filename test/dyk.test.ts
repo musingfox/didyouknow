@@ -12,7 +12,7 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(work, { recursive: true, force: true }));
 
-const AGENTS = { codex: "Codex", claude: "Claude Code", grok: "Grok Build", pi: "pi", omp: "omp" } as const;
+const AGENTS = { codex: "Codex", claude: "Claude Code", grok: "Grok Build", pi: "pi", omp: "omp", agy: "Antigravity CLI" } as const;
 type Agent = keyof typeof AGENTS;
 const ALL = Object.keys(AGENTS) as Agent[];
 const BOTH: Agent[] = ["codex", "claude"];
@@ -27,14 +27,16 @@ const dir = process.env.FAKE_DIR;
 let run = 0;
 while (existsSync(dir + "/run-" + run + ".json")) run++;
 const args = process.argv.slice(2);
-const stdin = await Bun.stdin.text();
+const input = await Bun.stdin.text();
+const stdin = agent === "agy" ? JSON.parse(input).message.content : input;
 const value = (flag) => args[args.indexOf(flag) + 1];
 const commits = stdin.match(/Read (.*commits\\.json):/)[1];
 const collection = JSON.parse(readFileSync(commits));
 const changes = Object.fromEntries(collection.commits.map(({ sha }) => [sha, readFileSync(join(dirname(commits), "changes", sha + ".diff"), "utf8")]));
 const schema = args.includes("--output-schema") ? JSON.parse(readFileSync(value("--output-schema"))) : args.includes("--json-schema") ? JSON.parse(value("--json-schema")) : undefined;
+const definition = agent === "agy" ? readFileSync(".agents/agents/dyk.md", "utf8") : undefined;
 const config = agent === "omp" ? JSON.parse(readFileSync(value("--config"))) : undefined;
-writeFileSync(dir + "/run-" + run + ".json", JSON.stringify({ args, stdin, commits: collection, changes, schema, config, env: process.env, work: dirname(commits), cwd: process.cwd() }));
+writeFileSync(dir + "/run-" + run + ".json", JSON.stringify({ args, stdin, commits: collection, changes, schema, definition, config, env: process.env, work: dirname(commits), cwd: process.cwd() }));
 const print = (...lines) => lines.forEach((line) => console.log(JSON.stringify(line)));
 const message = (fields) => ({ type: "message_end", message: { role: "assistant", ...fields } });
 const agents = {
@@ -57,6 +59,10 @@ const agents = {
   omp: {
     fail: (errorMessage) => print(message({ content: [], stopReason: "error", errorMessage })),
     answer: (text, data) => print(message({ content: [{ type: "text", text }] }), ...(data ? [{ type: "tool_execution_end", toolName: "yield", isError: false, result: { details: { data } } }] : [])),
+  },
+  agy: {
+    fail: (error) => print({ event: "result", result: { status: "ERROR", error } }),
+    answer: (response, structured_output) => print({ event: "init" }, { event: "result", result: { status: "SUCCESS", response, structured_output } }),
   },
 };
 const step = JSON.parse(readFileSync(dir + "/plan.json"))[run];
@@ -238,7 +244,18 @@ for (const agent of ALL) {
       for (const address of ["ssh://host/etc/hosts", "issue://1", "local:/x"]) expect(address).toMatch(new RegExp(rule.pattern));
       expect(call.work).not.toMatch(new RegExp(rule.pattern));
     }
-    expect(call.cwd).toBe(realpathSync(f.repo));
+    if (agent === "agy") {
+      for (const flag of ["-p", "--no-server", "--disable-slash-commands"]) expect(call.args).toContain(flag);
+      // It would run the hooks and MCP servers of a repository that is its workspace.
+      expect(call.args).not.toContain("--add-dir");
+      expect(value("--agent")).toBe("dyk");
+      expect(call.definition).toContain("tools: [read_file, grep_search, list_dir, finish]");
+      const { permissions, allowNonWorkspaceAccess } = JSON.parse(value("--settings"));
+      expect(permissions.allow).toEqual([`read_file(${realpathSync(f.repo)})`]);
+      for (const rule of ["command(*)", "write_file(*)", "mcp(*)", "read_url(*)", "execute_url(*)"]) expect(permissions.deny).toContain(rule);
+      expect(allowNonWorkspaceAccess).toBe(false);
+    }
+    expect(call.cwd).toBe(realpathSync(agent === "agy" ? f.tmp : f.repo) + (agent === "agy" ? call.work.slice(call.work.lastIndexOf("/")) : ""));
     expect(call.commits.commits.map((c: { subject: string }) => c.subject)).toEqual(["second", "first"]);
     const second = call.changes[call.commits.head];
     expect(second).toContain("second");

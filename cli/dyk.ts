@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { constants, homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -21,7 +21,7 @@ const USAGE = `Usage: dyk [repo] [--agent <agent>] [--model <model>] [--since 7d
 
 Has an agent write a quiz about the repository's recent commits, then serves it and opens it in your browser.
 
---agent  who writes the quiz this run: codex, claude, grok, pi or omp. Without it, dyk uses
+--agent  who writes the quiz this run: codex, claude, grok, pi, omp or agy. Without it, dyk uses
          your default agent. The first run in a terminal with several installed asks for it and saves it in
          ${CONFIG_PATH}; delete that file to be asked again.
 --model  the model that agent uses, passed to it unchanged. It does not choose the agent. Without it, the
@@ -199,6 +199,48 @@ const AGENTS: Record<string, Agent> = {
     error: (stdout) => lastMessage(stdout)?.errorMessage,
     failed: (stdout) => lastMessage(stdout)?.stopReason === "error",
   },
+  agy: {
+    name: "Antigravity CLI",
+    args({ repo, work, model }) {
+      const agents = join(work, ".agents", "agents");
+      mkdirSync(agents, { recursive: true });
+      writeFileSync(join(agents, "dyk.md"), "---\nname: dyk\ndescription: Writes a quiz.\ntools: [read_file, grep_search, list_dir, finish]\ninheritCustomizations: false\n---\n\n# System Prompt\n\nYou only read files and answer.\n");
+      // Deny rules win over whatever the person's settings allow.
+      const settings = JSON.stringify({
+        permissions: {
+          allow: [`read_file(${realpathSync(repo)})`],
+          deny: ["command", "write_file", "mcp", "read_url", "execute_url", "download_url"].map((action) => `${action}(*)`),
+        },
+        allowNonWorkspaceAccess: false,
+        agentMode: "",
+        toolPermission: "request-review",
+      });
+      return [
+        ...model,
+        "--agent", "dyk",
+        "--settings", settings,
+        "--no-server",
+        "--disable-slash-commands",
+        "--input-format", "stream-json",
+        "--output-format", "stream-json",
+        "--json-schema", JSON.stringify(SCHEMA),
+        "-p", "",
+      ];
+    },
+    // agy runs the hooks and MCP servers of its working directory and of every --add-dir, so the repository is neither.
+    cwd: ({ work }) => work,
+    input: (prompt) => `${JSON.stringify({ event: "user", message: { role: "user", content: prompt } })}\n`,
+    answer({ stdout }) {
+      const output = agyResult(stdout)?.structured_output;
+      if (output === undefined) throw new Error("the answer has no structured_output");
+      return JSON.stringify(output);
+    },
+    error: (stdout) => agyResult(stdout)?.error,
+    failed(stdout) {
+      const result = agyResult(stdout);
+      return result?.status !== "SUCCESS" || (result.structured_output === undefined && result.denied_actions?.length > 0);
+    },
+  },
 };
 
 /** --restricted ignores the person's settings, so only their default model is handed over. */
@@ -229,6 +271,8 @@ function resultError(stdout: string): string | undefined {
   const result = lastResult(stdout);
   return result?.result || result?.errors?.join("; ") || result?.subtype;
 }
+
+const agyResult = (stdout: string) => jsonLines(stdout).findLast((line) => line.event === "result")?.result;
 
 /** The last assistant message of pi, or of omp, which grew out of it. */
 const lastMessage = (stdout: string) =>
