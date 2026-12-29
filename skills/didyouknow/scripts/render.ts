@@ -2,7 +2,15 @@ import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
 import type { Collection } from "./collect.ts";
 
-export async function render(collection: Collection, input: unknown, record = false): Promise<string> {
+export interface EarlierQuiz {
+  startedAt: string;
+  total: number;
+  /** only the answered ones: the next quiz may ask the others again */
+  questions: { question: string; answer: string; chosen: string | null; correct: boolean; explanation?: string; distractors?: string[] }[];
+}
+
+/** With earlier quizzes, even none, the page is one that serve records; without, it is a file people share. */
+export async function render(collection: Collection, input: unknown, history?: EarlierQuiz[]): Promise<string> {
   const { summary, questions } = parseQuiz(input, collection);
   const short = <T extends { commits: { sha: string; subject: string }[] }>(item: T) =>
     ({ ...item, commits: item.commits.map((c) => ({ ...c, sha: c.sha.slice(0, 10) })) });
@@ -11,7 +19,8 @@ export async function render(collection: Collection, input: unknown, record = fa
     since: collection.since,
     until: collection.until,
     commitCount: collection.commits.length,
-    record,
+    record: history !== undefined,
+    history,
     summary: summary.map(short),
     questions: questions.map(short),
   };

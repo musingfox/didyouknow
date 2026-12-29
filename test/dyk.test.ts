@@ -614,3 +614,17 @@ for (const agent of ALL) {
     expect(existsSync(join(f.fake, "opened"))).toBe(false);
   });
 }
+
+test("the offline page dyk falls back to holds no history", async () => {
+  const f = fixture(undefined, ["codex"]);
+  const directory = join(f.state, "didyouknow", f.git("rev-list", "--max-parents=0", "HEAD").trim());
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(join(directory, "earlier.json"), JSON.stringify({ startedAt: "2020-01-02T00:00:00.000Z", questions: [{ question: "EARLIER", answer: "a", chosen: "a", correct: true }] }));
+  chmodSync(directory, 0o500);
+  const run = start(f, [f.repo, "--since", "7d"]);
+  expect(await run.exited).toBe(0);
+  chmodSync(directory, 0o700);
+  const html = readFileSync(run.out.stdout.trim().split(": ")[1]!, "utf8");
+  expect(html).toContain('"record":false');
+  expect(html).not.toContain("EARLIER");
+});

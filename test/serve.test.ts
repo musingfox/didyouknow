@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -206,5 +206,70 @@ test("an unwritable state directory or an invalid quiz exits 1 before any URL", 
 });
 
 test("render stays an offline page that records nothing", async () => {
-  expect(await render(collection, quiz)).toContain('"record":false');
+  const html = await render(collection, quiz);
+  expect(html).toContain('"record":false');
+  expect(dataIn(html)).not.toHaveProperty("history");
+});
+
+// Read as the browser reads it, script escapes included.
+const dataIn = (html: string) => new Function(`return ${/^const data = (.*);$/m.exec(html)![1]}`)();
+
+function writeRecord(state: string, name: string, record: unknown) {
+  const directory = join(state, collection.root!);
+  mkdirSync(directory, { recursive: true });
+  const path = join(directory, name);
+  writeFileSync(path, typeof record === "string" ? record : JSON.stringify(record));
+  return path;
+}
+
+const oldRecord = (startedAt: string, finishedAt: string | null, questions: unknown[]) =>
+  ({ version: 1, startedAt, finishedAt, repo, root: collection.root, head: collection.head, since: collection.since, until: collection.until, questions });
+
+test("the page holds the earlier quizzes, newest first, with the answered questions only", async () => {
+  const state = stateDir();
+  const first = await serve(collection, quiz, state, 500);
+  expect(dataIn(await (await fetch(first)).text()).history).toEqual([]);
+
+  await post(first, { index: 0, option: "wrong" });
+  const [path] = records(state);
+  const recorded = readFileSync(path!, "utf8");
+  const old = { question: "old", answer: "a</script><b>", chosen: null, correct: false, commits: [collection.head] };
+  writeRecord(state, "z.json", oldRecord("2020-01-02T00:00:00.000Z", "2020-01-02T00:01:00.000Z", [old]));
+  writeRecord(state, "a.json", oldRecord("2021-01-02T00:00:00.000Z", null, [{ ...old, question: "UNANSWERED", correct: null }]));
+
+  const html = await (await fetch(await serve(collection, quiz, state, 500))).text();
+  expect(dataIn(html).history).toEqual([
+    { startedAt: JSON.parse(recorded).startedAt, total: 2, questions: [{ question: "one", answer: "right", chosen: "wrong", correct: false, explanation: "E", distractors: ["wrong"] }] },
+    { startedAt: "2020-01-02T00:00:00.000Z", total: 1, questions: [{ question: "old", answer: "a</script><b>", chosen: null, correct: false }] },
+  ]);
+  expect(html).not.toContain("UNANSWERED");
+  expect(html.match(/<\/script>/g)).toHaveLength(1);
+  expect(readFileSync(path!, "utf8")).toBe(recorded);
+  expect(() => collect(repo, { stateDir: state })).toThrow("since the quiz of");
+});
+
+test("a record that is broken or not one is left out and named on stderr, and the quiz still runs", async () => {
+  const state = stateDir();
+  const directory = join(state, "didyouknow");
+  const good = { question: "good", answer: "a", chosen: "a", correct: true, commits: [] };
+  writeRecord(directory, "good.json", oldRecord("2020-01-02T00:00:00.000Z", null, [good]));
+  const broken = ["{", "null", {}, oldRecord("not a date", null, [good]), oldRecord("2020-01-02T00:00:00.000Z", null, [{ ...good, explanation: 1 }]), oldRecord("2020-01-02T00:00:00.000Z", null, [null])]
+    .map((record, n) => writeRecord(directory, `broken-${n}.json`, record));
+  const folder = join(directory, collection.root!, "folder.json");
+  mkdirSync(folder);
+
+  const commitsPath = join(work, "history-commits.json");
+  const quizPath = join(work, "history-quiz.json");
+  writeFileSync(commitsPath, JSON.stringify(collection));
+  writeFileSync(quizPath, JSON.stringify(quiz));
+  const child = spawn(cli, ["serve", commitsPath, quizPath], { env: { ...process.env, XDG_STATE_HOME: state } });
+  let err = "";
+  child.stderr.on("data", (chunk) => (err += chunk));
+  const closed = new Promise((resolve) => child.on("close", resolve));
+  const url = await new Promise<string>((resolve) => child.stdout.on("data", (chunk) => resolve(String(chunk).trim())));
+  expect(dataIn(await (await fetch(url)).text()).history).toMatchObject([{ questions: [{ question: "good" }] }]);
+  for (const index of [0, 1]) expect((await post(url, { index, option: "right" })).status).toBe(204);
+  expect(await closed).toBe(0);
+  for (const path of [...broken, folder]) expect(err).toContain(path);
+  expect(err).not.toContain("good.json");
 });
