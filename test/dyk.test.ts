@@ -275,6 +275,7 @@ for (const agent of ALL) {
       expect(policies.map((policy: { action: string; effect: string }) => `${policy.effect} ${policy.action}`)).toEqual(["deny mcp.use", "deny skill.use", "deny plugin.use"]);
     }
     expect(call.cwd).toBe(realpathSync(agent === "agy" ? f.tmp : f.repo) + (agent === "agy" ? call.work.slice(call.work.lastIndexOf("/")) : ""));
+    expect(call.cwd).toEndWith(call.env.PWD);
     expect(call.commits.commits.map((c: { subject: string }) => c.subject)).toEqual(["second", "first"]);
     const second = call.changes[call.commits.head];
     expect(second).toContain("second");

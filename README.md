@@ -45,7 +45,7 @@ extensions are not loaded. What is left differs:
 - Claude Code runs without your settings, hooks, plugins, MCP servers and CLAUDE.md, apart from your default
   model; settings your organization manages still apply.
 - pi, omp and OpenCode run without your extensions, plugins, MCP servers and skills. OpenCode still reads your
-  global `AGENTS.md`.
+  global `AGENTS.md`, and before 2.2.3 it still loads your plugins.
 - Grok Build and Antigravity CLI have no way to turn off your own hooks, which run as in any session, or your
   own rules and MCP servers, which the agent may see but not call.
 - Grok Build, Antigravity CLI and OpenCode keep the session in their history.

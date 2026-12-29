@@ -515,7 +515,7 @@ the person uses, unless the person's own instructions ask for another language.
 /** Runs the agent once and returns its stdout. Its own group, so that stopping it also stops what it started. */
 async function runAgent(command: string, agent: Agent, run: Run, cwd: string, prompt: string, started: number, onStart: (kill: () => void) => void, interrupted: () => NodeJS.Signals | undefined) {
   if (interrupted()) return "";
-  const child = spawn(command, agent.args(run), { cwd, env: { ...process.env, ...agent.env?.(run) }, detached: true, stdio: ["pipe", "pipe", "pipe"] });
+  const child = spawn(command, agent.args(run), { cwd, env: { ...process.env, PWD: cwd, ...agent.env?.(run) }, detached: true, stdio: ["pipe", "pipe", "pipe"] });
   const signalGroup = (signal: NodeJS.Signals) => {
     try {
       if (child.pid !== undefined) process.kill(-child.pid, signal);
