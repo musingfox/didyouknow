@@ -60,8 +60,9 @@ a plain "quiz me" gets a quiz the agent makes up on its own.
 
 The agent serves the page on your own machine with `didyouknow serve`, and your answers are recorded in
 `~/.local/state/didyouknow/<root commit>/` (under `$XDG_STATE_HOME` if set), one JSON file per quiz. The
-page lists the earlier quizzes of the same repository from those local records; open one to see the questions
-you answered, your choices and the right answers. When the agent cannot serve, you get a single offline HTML
+page draws the scores of the earlier quizzes of the same repository from those local records; open a point to
+see the questions you answered, your choices and the right answers. Every quiz asks different things, so take
+the line as a rough guide, not as measured progress. When the agent cannot serve, you get a single offline HTML
 file instead, with no history in it, and nothing is recorded.
 
 To keep the records elsewhere, such as in a folder that iCloud Drive or Dropbox syncs between your computers,
