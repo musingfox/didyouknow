@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { constants, homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -17,12 +17,12 @@ const CONFIG_PATH = join(dirname(PROMPT_PATH), "config.json");
 // Bun prints console.error in red on a terminal, which makes ordinary messages look like errors.
 const say = (message: string) => void process.stderr.write(`${message}\n`);
 
-const USAGE = `Usage: dyk [repo] [--agent codex|claude] [--model <model>] [--since 7d]
+const USAGE = `Usage: dyk [repo] [--agent <agent>] [--model <model>] [--since 7d]
 
 Has an agent write a quiz about the repository's recent commits, then serves it and opens it in your browser.
 
---agent  who writes the quiz this run: codex (Codex) or claude (Claude Code). Without it, dyk uses your
-         default agent. The first run in a terminal with both installed asks for it and saves it in
+--agent  who writes the quiz this run: codex, claude, grok, pi, omp, agy or opencode. Without it, dyk uses
+         your default agent. The first run in a terminal with several installed asks for it and saves it in
          ${CONFIG_PATH}; delete that file to be asked again.
 --model  the model that agent uses, passed to it unchanged. It does not choose the agent. Without it, the
          agent uses your default model.
@@ -39,13 +39,26 @@ const SCHEMA = strict({
   questions: { ...nonEmpty, items: strict({ question: string, answer: string, distractors: { ...nonEmpty, items: string }, explanation: string, commits }) },
 });
 
+interface Run {
+  repo: string;
+  work: string;
+  model: string[];
+}
+
 interface Agent {
   name: string;
-  args(run: { repo: string; work: string; model: string[] }): string[];
+  args(run: Run): string[];
+  env?(run: Run): Record<string, string>;
+  /** Where it runs, when that is not the top of the repository. */
+  cwd?(run: Run): string;
+  /** What it reads on stdin, when that is not the prompt as it is. */
+  input?(prompt: string): string;
   /** The quiz as JSON text, after a run that exited 0. */
   answer(run: { stdout: string; work: string }): string;
   /** What the agent itself reported as the reason it failed. */
   error(stdout: string): string | undefined;
+  /** Whether a run that exited 0 failed all the same. */
+  failed?(stdout: string): boolean;
 }
 
 // The keys are the commands on PATH.
@@ -97,14 +110,166 @@ const AGENTS: Record<string, Agent> = {
       ...claudeDefaultModel(),
     ],
     answer({ stdout }) {
-      const result = claudeResult(stdout);
+      const result = lastResult(stdout);
       if (result?.structured_output === undefined) throw new Error(result?.result || "the answer has no structured_output");
       return JSON.stringify(result.structured_output);
     },
-    error(stdout) {
-      const result = claudeResult(stdout);
-      return result?.result || result?.errors?.join("; ") || result?.subtype;
+    error: resultError,
+  },
+  grok: {
+    name: "Grok Build",
+    args: ({ model }) => [
+      ...model,
+      // With --json-schema it often answers at once with an invented quiz, without reading anything.
+      "--output-format", "streaming-messages-json",
+      "--tools", "read_file,grep,list_dir",
+      // --tools keeps these two, which reach the person's MCP servers.
+      "--disallowed-tools", "search_tool,use_tool",
+      "--permission-mode", "dontAsk",
+      // Under strict the person's own hooks cannot read their scripts, and a failing Stop hook never lets the run end.
+      "--sandbox", "read-only",
+      "--disable-web-search",
+      "--no-memory",
+      "--no-subagents",
+      "-p",
+    ],
+    env: () => ({
+      GROK_FOLDER_TRUST: "1",
+      ...Object.fromEntries(["CLAUDE", "CURSOR", "CODEX"].flatMap((tool) => ["AGENTS", "RULES", "SKILLS", "HOOKS", "MCPS"].map((kind) => [`GROK_${tool}_${kind}_ENABLED`, "false"]))),
+    }),
+    answer: ({ stdout }) => lastResult(stdout)?.result ?? "",
+    error: resultError,
+    failed: (stdout) => lastResult(stdout)?.is_error === true,
+  },
+  pi: {
+    name: "pi",
+    args: ({ model }) => [
+      "-p",
+      ...model,
+      "--mode", "json",
+      "--no-session",
+      "--tools", "read,grep,find,ls",
+      "--no-extensions",
+      "--no-mcp",
+      "--no-skills",
+      "--no-prompt-templates",
+      "--no-context-files",
+      "--no-approve",
+    ],
+    answer: ({ stdout }) => textOf(lastMessage(stdout)?.content),
+    error: (stdout) => lastMessage(stdout)?.errorMessage,
+    failed: (stdout) => lastMessage(stdout)?.stopReason === "error",
+  },
+  omp: {
+    name: "omp",
+    args({ work, model }) {
+      const [schema, config] = [join(work, "schema.json"), join(work, "omp.yml")];
+      writeFileSync(schema, JSON.stringify(SCHEMA));
+      writeFileSync(config, JSON.stringify({
+        // The file tools also take addresses: https:, ssh: to any host, issue: through gh.
+        fetch: { enabled: false },
+        toolInterceptor: { enabled: true, rules: [{ tools: ["read", "grep", "glob"], pattern: ":/", message: "Only local paths are allowed." }] },
+        // A second model that reviews every turn.
+        advisor: { enabled: false },
+      }));
+      return [
+        "-p",
+        ...model,
+        "--mode", "json",
+        "--no-session",
+        "--no-title",
+        "--no-tools",
+        "--tools", "read,grep,glob",
+        "--approval-mode", "always-ask",
+        "--output-schema", schema,
+        "--config", config,
+        "--no-extensions",
+        "--no-skills",
+        "--no-rules",
+        "--no-context-files",
+        "--no-lsp",
+        "--add-dir", work,
+      ];
     },
+    answer({ stdout }) {
+      const result = jsonLines(stdout).findLast((event) => event.type === "tool_execution_end" && event.toolName === "yield" && !event.isError);
+      if (result?.result?.details?.data === undefined) throw new Error("the answer has no result");
+      return JSON.stringify(result.result.details.data);
+    },
+    error: (stdout) => lastMessage(stdout)?.errorMessage,
+    failed: (stdout) => lastMessage(stdout)?.stopReason === "error",
+  },
+  agy: {
+    name: "Antigravity CLI",
+    args({ repo, work, model }) {
+      const agents = join(work, ".agents", "agents");
+      mkdirSync(agents, { recursive: true });
+      writeFileSync(join(agents, "dyk.md"), "---\nname: dyk\ndescription: Writes a quiz.\ntools: [read_file, grep_search, list_dir, finish]\ninheritCustomizations: false\n---\n\n# System Prompt\n\nYou only read files and answer.\n");
+      // Deny rules win over whatever the person's settings allow.
+      const settings = JSON.stringify({
+        permissions: {
+          allow: [`read_file(${realpathSync(repo)})`],
+          deny: ["command", "write_file", "mcp", "read_url", "execute_url", "download_url"].map((action) => `${action}(*)`),
+        },
+        allowNonWorkspaceAccess: false,
+        agentMode: "",
+        toolPermission: "request-review",
+      });
+      return [
+        ...model,
+        "--agent", "dyk",
+        "--settings", settings,
+        "--no-server",
+        "--disable-slash-commands",
+        "--input-format", "stream-json",
+        "--output-format", "stream-json",
+        "--json-schema", JSON.stringify(SCHEMA),
+        "-p", "",
+      ];
+    },
+    // agy runs the hooks and MCP servers of its working directory and of every --add-dir, so the repository is neither.
+    cwd: ({ work }) => work,
+    input: (prompt) => `${JSON.stringify({ event: "user", message: { role: "user", content: prompt } })}\n`,
+    answer({ stdout }) {
+      const output = agyResult(stdout)?.structured_output;
+      if (output === undefined) throw new Error("the answer has no structured_output");
+      return JSON.stringify(output);
+    },
+    error: (stdout) => agyResult(stdout)?.error,
+    failed(stdout) {
+      const result = agyResult(stdout);
+      return result?.status !== "SUCCESS" || (result.structured_output === undefined && result.denied_actions?.length > 0);
+    },
+  },
+  opencode: {
+    name: "OpenCode",
+    args: ({ model }) => ["run", ...model, "--agent", "dyk", "--format", "json", "--standalone"],
+    env: ({ work }) => ({
+      // Rules of an agent come after all others, and the last match wins.
+      OPENCODE_CONFIG_CONTENT: JSON.stringify({
+        agents: {
+          dyk: {
+            mode: "primary",
+            permissions: [
+              ["*", "*", "deny"],
+              ...["read", "grep", "glob"].map((action) => [action, "*", "allow"]),
+              ["external_directory", "*", "deny"],
+              ["external_directory", join(realpathSync(work), "*"), "allow"],
+            ].map(([action, resource, effect]) => ({ action, resource, effect })),
+          },
+        },
+        policies: ["mcp.use", "skill.use", "plugin.use"].map((action) => ({ action, resource: "*", effect: "deny" })),
+        snapshots: false,
+      }),
+      OPENCODE_DISABLE_PROJECT_CONFIG: "1",
+      OPENCODE_DISABLE_CLAUDE_CODE: "1",
+    }),
+    answer({ stdout }) {
+      const texts = jsonLines(stdout).filter((event) => event.type === "text");
+      return texts.filter((event) => event.part.messageID === texts.at(-1).part.messageID).map((event) => event.part.text).join("");
+    },
+    error: (stdout) => jsonLines(stdout).findLast((event) => event.type === "error")?.error?.message,
+    failed: (stdout) => jsonLines(stdout).at(-1)?.type === "error",
   },
 };
 
@@ -129,11 +294,25 @@ function jsonLines(text: string) {
   });
 }
 
-const claudeResult = (stdout: string) => jsonLines(stdout).findLast((line) => line.type === "result");
+/** Claude Code and Grok Build end with the same kind of line. */
+const lastResult = (stdout: string) => jsonLines(stdout).findLast((line) => line.type === "result");
+
+function resultError(stdout: string): string | undefined {
+  const result = lastResult(stdout);
+  return result?.result || result?.errors?.join("; ") || result?.subtype;
+}
+
+const agyResult = (stdout: string) => jsonLines(stdout).findLast((line) => line.event === "result")?.result;
+
+/** The last assistant message of pi, or of omp, which grew out of it. */
+const lastMessage = (stdout: string) =>
+  jsonLines(stdout).findLast((event) => event.type === "message_end" && event.message?.role === "assistant")?.message;
+
+const textOf = (content: { type: string; text?: string }[] = []) => content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("");
 
 async function chooseAgent(requested: string | undefined) {
   const supported = Object.keys(AGENTS);
-  const names = supported.map((command) => `${AGENTS[command]!.name} (${command})`).join(" and ");
+  const names = supported.map((command) => `${AGENTS[command]!.name} (${command})`).join(", ");
   const chosen = (command: string) => ({ command, agent: AGENTS[command]! });
   if (requested !== undefined) {
     if (!supported.includes(requested)) throw new Error(`Unsupported agent "${requested}". Supported: ${supported.join(", ")}`);
@@ -152,7 +331,7 @@ async function chooseAgent(requested: string | undefined) {
     say(`The default agent in ${CONFIG_PATH}, ${JSON.stringify(saved)}, is not ${known ? "installed" : "supported"}.`);
   }
   const [only, ...others] = installed;
-  if (only === undefined) throw new Error(`No supported agent is installed. dyk works with ${names}.`);
+  if (only === undefined) throw new Error(`No supported agent is installed. Supported: ${names}.`);
   if (others.length === 0) {
     say(`Using ${AGENTS[only]!.name}.`);
     return chosen(only);
@@ -253,13 +432,14 @@ async function writeQuiz({ command, agent }: Awaited<ReturnType<typeof chooseAge
     const repo = writeChanges(collection, changes);
     const guide = await instructions(repo, commitsPath, changes);
     const own = await ownSection();
-    const args = () => agent.args({ repo: collection.repo, work, model: model === undefined ? [] : ["--model", model] });
+    const run: Run = { repo, work, model: model === undefined ? [] : ["--model", model] };
+    const cwd = agent.cwd?.(run) ?? repo;
 
     const started = Date.now();
     let refusal = "";
-    for (let run = 1; ; run++) {
+    for (let attempt = 1; ; attempt++) {
       // The shared text claims everything after it, so it stays last.
-      const stdout = await runAgent(command, agent, args(), repo, guide + refusal + own + shared, started, (kill) => (stop = kill), () => interrupted);
+      const stdout = await runAgent(command, agent, run, cwd, guide + refusal + own + shared, started, (kill) => (stop = kill), () => interrupted);
       if (interrupted) break;
       let answer = "";
       try {
@@ -269,7 +449,7 @@ async function writeQuiz({ command, agent }: Awaited<ReturnType<typeof chooseAge
         return quiz;
       } catch (error) {
         const { message } = error as Error;
-        if (run === RUNS) throw new Error(`${agent.name} wrote no usable quiz in ${RUNS} runs. Last error: ${message}`);
+        if (attempt === RUNS) throw new Error(`${agent.name} wrote no usable quiz in ${RUNS} runs. Last error: ${message}`);
         say(`The quiz was refused, so ${agent.name} tries again: ${message}`);
         refusal = `
 ## Your previous answer was refused
@@ -333,9 +513,9 @@ the person uses, unless the person's own instructions ask for another language.
 }
 
 /** Runs the agent once and returns its stdout. Its own group, so that stopping it also stops what it started. */
-async function runAgent(command: string, agent: Agent, args: string[], cwd: string, prompt: string, started: number, onStart: (kill: () => void) => void, interrupted: () => NodeJS.Signals | undefined) {
+async function runAgent(command: string, agent: Agent, run: Run, cwd: string, prompt: string, started: number, onStart: (kill: () => void) => void, interrupted: () => NodeJS.Signals | undefined) {
   if (interrupted()) return "";
-  const child = spawn(command, args, { cwd, detached: true, stdio: ["pipe", "pipe", "pipe"] });
+  const child = spawn(command, agent.args(run), { cwd, env: { ...process.env, PWD: cwd, ...agent.env?.(run) }, detached: true, stdio: ["pipe", "pipe", "pipe"] });
   const signalGroup = (signal: NodeJS.Signals) => {
     try {
       if (child.pid !== undefined) process.kill(-child.pid, signal);
@@ -355,7 +535,7 @@ async function runAgent(command: string, agent: Agent, args: string[], cwd: stri
   child.stdout.setEncoding("utf8").on("data", (chunk) => (output += chunk));
   child.stderr.setEncoding("utf8").on("data", (chunk) => (errors += chunk));
   child.stdin.on("error", () => {});
-  child.stdin.end(prompt);
+  child.stdin.end(agent.input?.(prompt) ?? prompt);
 
   const elapsed = () => `${Math.round((Date.now() - started) / 1000)}s`;
   const live = process.stderr.isTTY;
@@ -370,7 +550,7 @@ async function runAgent(command: string, agent: Agent, args: string[], cwd: stri
       child.on("exit", () => signalGroup("SIGKILL"));
       child.on("close", (code, signal) => resolve(code ?? signal!));
     });
-    if (status !== 0 && !interrupted()) {
+    if ((status !== 0 || agent.failed?.(output)) && !interrupted()) {
       throw new Error(`${agent.name} failed (${status}): ${agent.error(output) ?? (errors.trim() || "it gave no error message")}`);
     }
   } finally {
