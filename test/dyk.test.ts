@@ -198,7 +198,7 @@ for (const agent of ALL) {
     mkdirSync(join(f.repo, "sub"));
     const run = start(f, ["sub", "--model", "some-model"]);
     const url = await run.url;
-    await until(() => existsSync(join(f.fake, "opened")));
+    await until(() => existsSync(join(f.fake, "opened")) && readFileSync(join(f.fake, "opened"), "utf8") !== "");
     expect(readFileSync(join(f.fake, "opened"), "utf8").trim()).toBe(url);
     expect((await answer(url)).status).toBe(204);
     expect(await run.exited).toBe(0);
