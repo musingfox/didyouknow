@@ -5,7 +5,10 @@ Write a quiz that shows them which behaviour and decisions they are unaware of.
 
 ## Steps
 
-1. Run `didyouknow collect <repo> --since 7d > commits.json` with the range the person asked for.
+1. Run `didyouknow collect <repo> > commits.json`, adding `--since` only when the person named a period.
+   Without it, collect takes what is new since their last finished quiz, or the last 7 days if there is
+   none, and says which on stderr; tell the person. If it says nothing is new, tell them that and ask
+   whether they want a period instead.
    Keep the working files outside the repository unless the person names a place.
 2. Read every subject and body in commits.json, and group the commits by what changed for someone
    using or running the project.

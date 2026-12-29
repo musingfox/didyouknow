@@ -7,4 +7,6 @@ compatibility: Needs git and bun
 Run `bun <directory of this SKILL.md>/scripts/cli.ts guide` and follow what it prints. Where it says
 `didyouknow`, run `bun <directory of this SKILL.md>/scripts/cli.ts`.
 
-Use the repository and period the person named, or else the current repository and the last 7 days.
+Use the repository the person named, or else the current one. When they name no period, run `collect` without
+`--since`, tell them which range it covers, and when nothing is new, say so and ask whether they want a
+period instead.

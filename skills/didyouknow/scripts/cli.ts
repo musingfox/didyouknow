@@ -16,7 +16,8 @@ const USAGE = `Usage:
   didyouknow render <commits.json> <quiz.json>    print the quiz as a single HTML file
   didyouknow serve <commits.json> <quiz.json>     serve the quiz on this machine and record the answers
 
---since takes 12h, 7d, 2w or a date such as 2026-01-31.
+--since takes 12h, 7d, 2w or a date such as 2026-01-31. Without it, collect covers what is new since the
+last finished quiz of the repository, or the last 7 days if there is none.
 
 To change what the quiz asks, write your own instructions in
 ${PROMPT_PATH}
@@ -36,7 +37,7 @@ async function main() {
   } else if (command === "guide" && args.length === 0 && values.since === undefined) {
     process.stdout.write(await guide());
   } else if (command === "collect" && args.length <= 1) {
-    console.log(JSON.stringify(collect(args[0] ?? ".", parseSince(values.since ?? "7d")), null, 2));
+    console.log(JSON.stringify(collect(args[0] ?? ".", values.since === undefined ? { stateDir: STATE_DIR } : parseSince(values.since)), null, 2));
   } else if (command === "render" && args.length === 2 && values.since === undefined) {
     const [commits, quiz] = await Promise.all(args.map(readJson));
     process.stdout.write(await render(commits, quiz));
