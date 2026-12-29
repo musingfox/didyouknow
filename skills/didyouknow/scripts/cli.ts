@@ -1,15 +1,11 @@
 #!/usr/bin/env bun
 import { readFile } from "node:fs/promises";
-import { homedir } from "node:os";
-import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { collect, parseSince } from "./collect.ts";
+import { baseGuide, ownSection, PROMPT_PATH, STATE_DIR } from "./prompt.ts";
 import { render } from "./render.ts";
 import { serve } from "./serve.ts";
 import { approve, sharedSection } from "./shared.ts";
-
-const PROMPT_PATH = join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "didyouknow", "prompt.md");
-const STATE_DIR = join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "didyouknow");
 
 const USAGE = `Usage:
   didyouknow guide [repo]                         print the instructions an agent follows to write a quiz
@@ -58,20 +54,7 @@ async function main() {
 }
 
 async function guide(repo: string) {
-  const base = await readFile(new URL("./guide.md", import.meta.url), "utf8");
-  const custom = await readFile(PROMPT_PATH, "utf8").catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT") return "";
-    throw error;
-  });
-  const own = custom.trim() === "" ? "" : `
-## The person's own instructions
-
-These come from the person and win over "What to ask" where they differ. The steps, the quiz.json format
-and "Rules that always hold" still hold.
-
-${custom.trim()}
-`;
-  return base + own + sharedSection(repo, STATE_DIR);
+  return (await baseGuide()) + (await ownSection()) + sharedSection(repo, STATE_DIR);
 }
 
 async function readJson(path: string) {

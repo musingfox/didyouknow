@@ -20,6 +20,13 @@ The repository is one plugin with one skill, in the Claude Code format, which ot
 | omp | `omp plugin marketplace add <source>`, then `omp plugin install didyouknow@didyouknow` |
 | Any agent that reads `~/.agents/skills` | copy `skills/didyouknow` there |
 
+## dyk, from the terminal
+
+`dyk [repo]` has [Codex](https://developers.openai.com/codex) write the quiz without an agent session: it asks
+Codex for the quiz in a read-only sandbox, serves it, and opens it in your browser. It takes `--since` as
+`didyouknow collect` does, `--model`, and `--agent codex`, the only agent so far. It is not published, so run it
+from a clone: `bun <clone>/cli/dyk.ts <repo>`, or `bun link` in the clone to have `dyk` on your PATH.
+
 ## Use
 
 Ask the agent: "Use didyouknow to quiz me on this repo's last 7 days." Name no period and the quiz covers

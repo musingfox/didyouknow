@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "bin": {
-    "didyouknow": "./skills/didyouknow/scripts/cli.ts"
+    "didyouknow": "./skills/didyouknow/scripts/cli.ts",
+    "dyk": "./cli/dyk.ts"
   },
   "scripts": {
     "test": "bun test",

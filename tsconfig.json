@@ -14,6 +14,7 @@
   },
   "include": [
     "skills",
+    "cli",
     "test"
   ]
 }
