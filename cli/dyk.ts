@@ -1,23 +1,34 @@
 #!/usr/bin/env bun
-import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { constants, tmpdir } from "node:os";
-import { join } from "node:path";
+import { execFileSync, spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { constants, homedir, tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { collect, parseSince, type Collection } from "../skills/didyouknow/scripts/collect.ts";
-import { baseGuide, ownSection, STATE_DIR } from "../skills/didyouknow/scripts/prompt.ts";
+import { baseGuide, ownSection, PROMPT_PATH, STATE_DIR } from "../skills/didyouknow/scripts/prompt.ts";
 import { parseQuiz, render } from "../skills/didyouknow/scripts/render.ts";
 import { serve } from "../skills/didyouknow/scripts/serve.ts";
 import { approvedSection, sharedPrompt } from "../skills/didyouknow/scripts/shared.ts";
 
-const AGENT = "codex";
 const RUNS = 3;
+const CONFIG_PATH = join(dirname(PROMPT_PATH), "config.json");
 
-const USAGE = `Usage: dyk [repo] [--agent codex] [--since 7d] [--model <model>]
+// Bun prints console.error in red on a terminal, which makes ordinary messages look like errors.
+const say = (message: string) => void process.stderr.write(`${message}\n`);
 
-Has Codex write a quiz about the repository's recent commits, then serves it and opens it in your browser.
---since works as in didyouknow collect. Without --model, your Codex configuration decides.`;
+const USAGE = `Usage: dyk [repo] [--agent codex|claude] [--model <model>] [--since 7d]
+
+Has an agent write a quiz about the repository's recent commits, then serves it and opens it in your browser.
+
+--agent  who writes the quiz this run: codex (Codex) or claude (Claude Code). Without it, dyk uses your
+         default agent. The first run in a terminal with both installed asks for it and saves it in
+         ${CONFIG_PATH}; delete that file to be asked again.
+--model  the model that agent uses, passed to it unchanged. It does not choose the agent. Without it, the
+         agent uses your default model.
+--since  works as in didyouknow collect.
+
+For example: dyk --agent claude --model sonnet`;
 
 const string = { type: "string" };
 const nonEmpty = { type: "array", minItems: 1 };
@@ -28,6 +39,155 @@ const SCHEMA = strict({
   questions: { ...nonEmpty, items: strict({ question: string, answer: string, distractors: { ...nonEmpty, items: string }, explanation: string, commits }) },
 });
 
+interface Agent {
+  name: string;
+  args(run: { repo: string; work: string; model: string[] }): string[];
+  /** The quiz as JSON text, after a run that exited 0. */
+  answer(run: { stdout: string; work: string }): string;
+  /** What the agent itself reported as the reason it failed. */
+  error(stdout: string): string | undefined;
+}
+
+// The keys are the commands on PATH.
+const AGENTS: Record<string, Agent> = {
+  codex: {
+    name: "Codex",
+    args({ repo, work, model }) {
+      const schema = join(work, "schema.json");
+      writeFileSync(schema, JSON.stringify(SCHEMA));
+      rmSync(join(work, "answer.json"), { force: true });
+      return [
+        "exec",
+        ...model,
+        "-c", 'approval_policy="never"',
+        "--sandbox", "read-only",
+        // An allow rule would run its command outside the sandbox.
+        "--ignore-rules",
+        "--ephemeral",
+        // Without it, stderr carries the answer, which must not reach the terminal.
+        "--json",
+        "--cd", repo,
+        "--output-schema", schema,
+        "--output-last-message", join(work, "answer.json"),
+        "-",
+      ];
+    },
+    answer: ({ work }) => readFileSync(join(work, "answer.json"), "utf8"),
+    error(stdout) {
+      const messages = jsonLines(stdout).map((event) => (event.type === "error" ? event.message : event.type === "turn.failed" ? event.error?.message : undefined));
+      return messages.findLast((message) => typeof message === "string");
+    },
+  },
+  claude: {
+    name: "Claude Code",
+    args: ({ work, model }) => [
+      "-p",
+      ...model,
+      "--output-format", "json",
+      "--json-schema", JSON.stringify(SCHEMA),
+      "--no-session-persistence",
+      // Together they leave out every customization of the person and the repository, and confine the file
+      // tools to the working directory and --add-dir.
+      "--restricted",
+      "--safe-mode",
+      "--strict-mcp-config",
+      "--tools", "Read,Grep,Glob",
+      "--permission-mode", "dontAsk",
+      "--add-dir", work,
+      ...claudeDefaultModel(),
+    ],
+    answer({ stdout }) {
+      const result = claudeResult(stdout);
+      if (result?.structured_output === undefined) throw new Error(result?.result || "the answer has no structured_output");
+      return JSON.stringify(result.structured_output);
+    },
+    error(stdout) {
+      const result = claudeResult(stdout);
+      return result?.result || result?.errors?.join("; ") || result?.subtype;
+    },
+  },
+};
+
+/** --restricted ignores the person's settings, so only their default model is handed over. */
+function claudeDefaultModel() {
+  try {
+    const { model } = JSON.parse(readFileSync(join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "settings.json"), "utf8"));
+    return typeof model === "string" ? ["--settings", JSON.stringify({ model })] : [];
+  } catch {
+    return [];
+  }
+}
+
+function jsonLines(text: string) {
+  return text.split("\n").flatMap((line) => {
+    try {
+      const value = JSON.parse(line);
+      return typeof value === "object" && value !== null ? [value] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
+const claudeResult = (stdout: string) => jsonLines(stdout).findLast((line) => line.type === "result");
+
+async function chooseAgent(requested: string | undefined) {
+  const supported = Object.keys(AGENTS);
+  const names = supported.map((command) => `${AGENTS[command]!.name} (${command})`).join(" and ");
+  const chosen = (command: string) => ({ command, agent: AGENTS[command]! });
+  if (requested !== undefined) {
+    if (!supported.includes(requested)) throw new Error(`Unsupported agent "${requested}". Supported: ${supported.join(", ")}`);
+    if (!Bun.which(requested)) throw new Error(`${AGENTS[requested]!.name} is not installed: there is no ${requested} command on PATH.`);
+    return chosen(requested);
+  }
+  const config = readConfig();
+  const installed = supported.filter((command) => Bun.which(command));
+  const saved = config.agent;
+  if (saved !== undefined) {
+    if (typeof saved === "string" && installed.includes(saved)) {
+      say(`Using ${AGENTS[saved]!.name}, your default.`);
+      return chosen(saved);
+    }
+    const known = typeof saved === "string" && supported.includes(saved);
+    say(`The default agent in ${CONFIG_PATH}, ${JSON.stringify(saved)}, is not ${known ? "installed" : "supported"}.`);
+  }
+  const [only, ...others] = installed;
+  if (only === undefined) throw new Error(`No supported agent is installed. dyk works with ${names}.`);
+  if (others.length === 0) {
+    say(`Using ${AGENTS[only]!.name}.`);
+    return chosen(only);
+  }
+  if (!process.stdin.isTTY || !process.stderr.isTTY) {
+    throw new Error(`Several agents are installed. Choose one:\n${installed.map((command) => `  --agent ${command}   ${AGENTS[command]!.name}`).join("\n")}`);
+  }
+  const command = await askAgent(installed);
+  mkdirSync(dirname(CONFIG_PATH), { recursive: true });
+  writeFileSync(CONFIG_PATH, `${JSON.stringify({ ...config, agent: command }, null, 2)}\n`);
+  say(`Saved as your default in ${CONFIG_PATH}. --agent overrides it for one run; delete the file to be asked again.`);
+  return chosen(command);
+}
+
+function readConfig(): Record<string, unknown> {
+  try {
+    const config: unknown = JSON.parse(readFileSync(CONFIG_PATH, "utf8"));
+    if (typeof config !== "object" || config === null || Array.isArray(config)) throw new Error("it is not a JSON object");
+    return config as Record<string, unknown>;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+    throw new Error(`Cannot read ${CONFIG_PATH}: ${(error as Error).message}`);
+  }
+}
+
+async function askAgent(installed: string[]) {
+  say(`Several agents are installed:\n${installed.map((command, i) => `  ${i + 1}) ${AGENTS[command]!.name}`).join("\n")}`);
+  for (;;) {
+    const reply = await ask(`Which one should dyk use from now on? [1-${installed.length}] `);
+    if (reply === undefined) throw new Error("\nNo agent chosen.");
+    const command = installed.find((_, i) => reply.trim() === String(i + 1));
+    if (command !== undefined) return command;
+  }
+}
+
 async function main() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
@@ -35,12 +195,11 @@ async function main() {
   });
   if (values.help) return console.log(USAGE);
   if (positionals.length > 1) throw new Error(USAGE);
-  if (values.agent !== undefined && values.agent !== AGENT) throw new Error(`Unsupported agent "${values.agent}". Supported: ${AGENT}`);
-  if (!Bun.which(AGENT)) throw new Error("Codex is not installed: there is no codex command on PATH.");
+  const chosen = await chooseAgent(values.agent);
 
   const collection = collect(positionals[0] ?? ".", values.since === undefined ? { stateDir: STATE_DIR } : parseSince(values.since));
   const shared = await sharedInstructions(collection.repo);
-  const quiz = await writeQuiz(collection, shared, values.model);
+  const quiz = await writeQuiz(chosen, collection, shared, values.model);
   await present(collection, quiz);
 }
 
@@ -48,26 +207,27 @@ async function sharedInstructions(repo: string) {
   const shared = sharedPrompt(repo, STATE_DIR);
   if (!shared) return "";
   if ("unusable" in shared) {
-    console.error(`The shared prompt ${shared.path} is not used: ${shared.unusable}.`);
+    say(`The shared prompt ${shared.path} is not used: ${shared.unusable}.`);
     return "";
   }
   if (!shared.approved) {
     if (!process.stdin.isTTY || !process.stderr.isTTY) {
-      console.error(`Going on without the shared prompt ${shared.path}: you have not approved it, and there is no terminal to ask in.`);
+      say(`Going on without the shared prompt ${shared.path}: you have not approved it, and there is no terminal to ask in.`);
       return "";
     }
-    console.error(`This repository has a shared prompt you have not approved, ${shared.path}:\n\n${shared.text}\n`);
-    if (!/^y(es)?$/i.test((await ask("Use it to write the quiz? [y/N] ")).trim())) return "";
+    say(`This repository has a shared prompt you have not approved, ${shared.path}:\n\n${shared.text}\n`);
+    if (!/^y(es)?$/i.test((await ask("Use it to write the quiz? [y/N] "))?.trim() ?? "")) return "";
     shared.approve();
   }
   return approvedSection(shared);
 }
 
+/** undefined when the input ends instead. */
 function ask(question: string) {
   const terminal = createInterface({ input: process.stdin, output: process.stderr });
-  return new Promise<string>((resolve) => {
+  return new Promise<string | undefined>((resolve) => {
     terminal.on("SIGINT", () => process.exit(130));
-    terminal.on("close", () => resolve(""));
+    terminal.on("close", () => resolve(undefined));
     terminal.question(question, (answer) => {
       resolve(answer);
       terminal.close();
@@ -75,7 +235,7 @@ function ask(question: string) {
   });
 }
 
-async function writeQuiz(collection: Collection, shared: string, model: string | undefined) {
+async function writeQuiz({ command, agent }: Awaited<ReturnType<typeof chooseAgent>>, collection: Collection, shared: string, model: string | undefined) {
   let interrupted: NodeJS.Signals | undefined;
   let stop: (() => void) | undefined;
   const interrupt = (signal: NodeJS.Signals) => {
@@ -88,45 +248,29 @@ async function writeQuiz(collection: Collection, shared: string, model: string |
   const work = mkdtempSync(join(tmpdir(), "dyk-"));
   try {
     const commitsPath = join(work, "commits.json");
-    const schemaPath = join(work, "schema.json");
-    const answerPath = join(work, "answer.json");
+    const changes = join(work, "changes");
     writeFileSync(commitsPath, JSON.stringify(collection, null, 2));
-    writeFileSync(schemaPath, JSON.stringify(SCHEMA));
-    const guide = await instructions(collection.repo, commitsPath);
+    const repo = writeChanges(collection, changes);
+    const guide = await instructions(repo, commitsPath, changes);
     const own = await ownSection();
-    const args = [
-      "exec",
-      ...(model === undefined ? [] : ["--model", model]),
-      "-c", 'approval_policy="never"',
-      "--sandbox", "read-only",
-      // An allow rule would run its command outside the sandbox.
-      "--ignore-rules",
-      "--ephemeral",
-      // Without it, stderr carries the answer, which must not reach the terminal.
-      "--json",
-      "--cd", collection.repo,
-      "--output-schema", schemaPath,
-      "--output-last-message", answerPath,
-      "-",
-    ];
+    const args = () => agent.args({ repo: collection.repo, work, model: model === undefined ? [] : ["--model", model] });
 
     const started = Date.now();
     let refusal = "";
     for (let run = 1; ; run++) {
-      rmSync(answerPath, { force: true });
       // The shared text claims everything after it, so it stays last.
-      await runAgent(args, guide + refusal + own + shared, started, (kill) => (stop = kill), () => interrupted);
+      const stdout = await runAgent(command, agent, args(), repo, guide + refusal + own + shared, started, (kill) => (stop = kill), () => interrupted);
       if (interrupted) break;
       let answer = "";
       try {
-        answer = readFileSync(answerPath, "utf8");
+        answer = agent.answer({ stdout, work });
         const quiz: unknown = JSON.parse(answer);
         parseQuiz(quiz, collection);
         return quiz;
       } catch (error) {
         const { message } = error as Error;
-        if (run === RUNS) throw new Error(`Codex wrote no usable quiz in ${RUNS} runs. Last error: ${message}`);
-        console.error(`The quiz was refused, so Codex tries again: ${message}`);
+        if (run === RUNS) throw new Error(`${agent.name} wrote no usable quiz in ${RUNS} runs. Last error: ${message}`);
+        say(`The quiz was refused, so ${agent.name} tries again: ${message}`);
         refusal = `
 ## Your previous answer was refused
 
@@ -147,13 +291,30 @@ Answer again with the whole quiz, corrected.
   process.exit(128 + constants.signals[interrupted]);
 }
 
-async function instructions(repo: string, commitsPath: string) {
+/** One file per commit, for an agent that cannot run git. Returns the top of the repository. */
+function writeChanges(collection: Collection, directory: string) {
+  const git = (...args: string[]) => execFileSync("git", ["-C", collection.repo, ...args], { maxBuffer: 1024 ** 3, stdio: ["ignore", "pipe", "pipe"] });
+  mkdirSync(directory);
+  for (const { sha } of collection.commits) {
+    // A textconv or external diff command would run here, outside what confines the agent.
+    writeFileSync(join(directory, `${sha}.diff`), git("-c", "core.quotePath=false", "show", "--no-color", "--no-show-signature", "--no-textconv", "--no-ext-diff", sha));
+  }
+  try {
+    return git("rev-parse", "--show-toplevel").toString().replace(/\n$/, "");
+  } catch {
+    // A bare repository has no work tree.
+    return collection.repo;
+  }
+}
+
+async function instructions(repo: string, commitsPath: string, changes: string) {
   const steps = `## Steps
 
 1. Read ${commitsPath}: it holds the commits to cover, from the repository at ${repo}. Below, commits.json
    means this file. Read every subject and body, and group the commits by what changed for someone using or
    running the project.
-2. For each group you will ask about, read the change with \`git show <sha>\` in the repository.
+2. For each group you will ask about, read the change in ${changes}/<sha>.diff, which holds what
+   \`git show <sha>\` prints.
    A commit message is a claim; the diff is the evidence. When later commits in the range change the
    same thing, describe where it ended up.
 3. Go back over every question and summary item and try to prove it wrong from the current code, not
@@ -171,15 +332,16 @@ the person uses, unless the person's own instructions ask for another language.
   return (await baseGuide()).replace(/## Steps\n[\s\S]*?(?=## What to ask)/, () => steps);
 }
 
-/** Runs Codex once. Its own group, so that stopping it also stops what it started. */
-async function runAgent(args: string[], prompt: string, started: number, onStart: (kill: () => void) => void, interrupted: () => NodeJS.Signals | undefined) {
-  if (interrupted()) return;
-  const child = spawn(AGENT, args, { detached: true, stdio: ["pipe", "pipe", "pipe"] });
+/** Runs the agent once and returns its stdout. Its own group, so that stopping it also stops what it started. */
+async function runAgent(command: string, agent: Agent, args: string[], cwd: string, prompt: string, started: number, onStart: (kill: () => void) => void, interrupted: () => NodeJS.Signals | undefined) {
+  if (interrupted()) return "";
+  const child = spawn(command, args, { cwd, detached: true, stdio: ["pipe", "pipe", "pipe"] });
   const signalGroup = (signal: NodeJS.Signals) => {
     try {
       if (child.pid !== undefined) process.kill(-child.pid, signal);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+      // macOS answers EPERM when the group has ended and only waits to be reaped.
+      if (!["ESRCH", "EPERM"].includes((error as NodeJS.ErrnoException).code!)) throw error;
     }
   };
   let force: ReturnType<typeof setTimeout> | undefined;
@@ -188,16 +350,16 @@ async function runAgent(args: string[], prompt: string, started: number, onStart
     force ??= setTimeout(() => signalGroup("SIGKILL"), 3000);
   });
 
-  let events = "";
+  let output = "";
   let errors = "";
-  child.stdout.setEncoding("utf8").on("data", (chunk) => (events += chunk));
+  child.stdout.setEncoding("utf8").on("data", (chunk) => (output += chunk));
   child.stderr.setEncoding("utf8").on("data", (chunk) => (errors += chunk));
   child.stdin.on("error", () => {});
   child.stdin.end(prompt);
 
   const elapsed = () => `${Math.round((Date.now() - started) / 1000)}s`;
   const live = process.stderr.isTTY;
-  const show = () => process.stderr.write(`${live ? "\r" : ""}Codex is writing the quiz… ${elapsed()}${live ? "" : "\n"}`);
+  const show = () => process.stderr.write(`${live ? "\r" : ""}${agent.name} is writing the quiz… ${elapsed()}${live ? "" : "\n"}`);
   show();
   const ticker = setInterval(show, live ? 1000 : 15_000);
 
@@ -208,25 +370,15 @@ async function runAgent(args: string[], prompt: string, started: number, onStart
       child.on("exit", () => signalGroup("SIGKILL"));
       child.on("close", (code, signal) => resolve(code ?? signal!));
     });
-    if (status !== 0 && !interrupted()) throw new Error(`Codex failed (${status}): ${agentError(events, errors)}`);
+    if (status !== 0 && !interrupted()) {
+      throw new Error(`${agent.name} failed (${status}): ${agent.error(output) ?? (errors.trim() || "it gave no error message")}`);
+    }
   } finally {
     clearInterval(ticker);
     clearTimeout(force);
     if (live) process.stderr.write("\n");
   }
-}
-
-function agentError(events: string, errors: string) {
-  const reported = events.split("\n").flatMap((line) => {
-    try {
-      const event = JSON.parse(line);
-      const message = event.type === "error" ? event.message : event.type === "turn.failed" ? event.error?.message : undefined;
-      return typeof message === "string" ? [message] : [];
-    } catch {
-      return [];
-    }
-  });
-  return reported.at(-1) ?? (errors.trim() || "it gave no error message");
+  return output;
 }
 
 async function present(collection: Collection, quiz: unknown) {
@@ -236,7 +388,7 @@ async function present(collection: Collection, quiz: unknown) {
   } catch (error) {
     const path = join(mkdtempSync(join(tmpdir(), "didyouknow-")), "quiz.html");
     writeFileSync(path, await render(collection, quiz));
-    console.error((error as Error).message);
+    say((error as Error).message);
     console.log(`Offline quiz, nothing is recorded: ${path}`);
     return;
   }
