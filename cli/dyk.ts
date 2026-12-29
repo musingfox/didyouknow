@@ -14,6 +14,9 @@ import { approvedSection, sharedPrompt } from "../skills/didyouknow/scripts/shar
 const RUNS = 3;
 const CONFIG_PATH = join(dirname(PROMPT_PATH), "config.json");
 
+// Bun prints console.error in red on a terminal, which makes ordinary messages look like errors.
+const say = (message: string) => void process.stderr.write(`${message}\n`);
+
 const USAGE = `Usage: dyk [repo] [--agent codex|claude] [--model <model>] [--since 7d]
 
 Has an agent write a quiz about the repository's recent commits, then serves it and opens it in your browser.
@@ -131,16 +134,16 @@ async function chooseAgent(requested: string | undefined) {
   const saved = config.agent;
   if (saved !== undefined) {
     if (typeof saved === "string" && installed.includes(saved)) {
-      console.error(`Using ${AGENTS[saved]!.name}, your default.`);
+      say(`Using ${AGENTS[saved]!.name}, your default.`);
       return chosen(saved);
     }
     const known = typeof saved === "string" && supported.includes(saved);
-    console.error(`The default agent in ${CONFIG_PATH}, ${JSON.stringify(saved)}, is not ${known ? "installed" : "supported"}.`);
+    say(`The default agent in ${CONFIG_PATH}, ${JSON.stringify(saved)}, is not ${known ? "installed" : "supported"}.`);
   }
   const [only, ...others] = installed;
   if (only === undefined) throw new Error(`No supported agent is installed. dyk works with ${names}.`);
   if (others.length === 0) {
-    console.error(`Using ${AGENTS[only]!.name}.`);
+    say(`Using ${AGENTS[only]!.name}.`);
     return chosen(only);
   }
   if (!process.stdin.isTTY || !process.stderr.isTTY) {
@@ -149,7 +152,7 @@ async function chooseAgent(requested: string | undefined) {
   const command = await askAgent(installed);
   mkdirSync(dirname(CONFIG_PATH), { recursive: true });
   writeFileSync(CONFIG_PATH, `${JSON.stringify({ ...config, agent: command }, null, 2)}\n`);
-  console.error(`Saved as your default in ${CONFIG_PATH}. --agent overrides it for one run; delete the file to be asked again.`);
+  say(`Saved as your default in ${CONFIG_PATH}. --agent overrides it for one run; delete the file to be asked again.`);
   return chosen(command);
 }
 
@@ -165,7 +168,7 @@ function readConfig(): Record<string, unknown> {
 }
 
 async function askAgent(installed: string[]) {
-  console.error(`Several agents are installed:\n${installed.map((command, i) => `  ${i + 1}) ${AGENTS[command]!.name}`).join("\n")}`);
+  say(`Several agents are installed:\n${installed.map((command, i) => `  ${i + 1}) ${AGENTS[command]!.name}`).join("\n")}`);
   for (;;) {
     const reply = await ask(`Which one should dyk use from now on? [1-${installed.length}] `);
     if (reply === undefined) throw new Error("\nNo agent chosen.");
@@ -193,15 +196,15 @@ async function sharedInstructions(repo: string) {
   const shared = sharedPrompt(repo, STATE_DIR);
   if (!shared) return "";
   if ("unusable" in shared) {
-    console.error(`The shared prompt ${shared.path} is not used: ${shared.unusable}.`);
+    say(`The shared prompt ${shared.path} is not used: ${shared.unusable}.`);
     return "";
   }
   if (!shared.approved) {
     if (!process.stdin.isTTY || !process.stderr.isTTY) {
-      console.error(`Going on without the shared prompt ${shared.path}: you have not approved it, and there is no terminal to ask in.`);
+      say(`Going on without the shared prompt ${shared.path}: you have not approved it, and there is no terminal to ask in.`);
       return "";
     }
-    console.error(`This repository has a shared prompt you have not approved, ${shared.path}:\n\n${shared.text}\n`);
+    say(`This repository has a shared prompt you have not approved, ${shared.path}:\n\n${shared.text}\n`);
     if (!/^y(es)?$/i.test((await ask("Use it to write the quiz? [y/N] "))?.trim() ?? "")) return "";
     shared.approve();
   }
@@ -256,7 +259,7 @@ async function writeQuiz({ command, agent }: Awaited<ReturnType<typeof chooseAge
       } catch (error) {
         const { message } = error as Error;
         if (run === RUNS) throw new Error(`${agent.name} wrote no usable quiz in ${RUNS} runs. Last error: ${message}`);
-        console.error(`The quiz was refused, so ${agent.name} tries again: ${message}`);
+        say(`The quiz was refused, so ${agent.name} tries again: ${message}`);
         refusal = `
 ## Your previous answer was refused
 
@@ -373,7 +376,7 @@ async function present(collection: Collection, quiz: unknown) {
   } catch (error) {
     const path = join(mkdtempSync(join(tmpdir(), "didyouknow-")), "quiz.html");
     writeFileSync(path, await render(collection, quiz));
-    console.error((error as Error).message);
+    say((error as Error).message);
     console.log(`Offline quiz, nothing is recorded: ${path}`);
     return;
   }

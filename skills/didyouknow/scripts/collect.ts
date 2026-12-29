@@ -96,7 +96,8 @@ export function collect(repoPath: string, from: Date | { stateDir: string }): Co
   );
   const commits = output.split("\x1e").slice(1).map(parseCommit);
   if (commits.length === 0) throw new Error(empty);
-  if (note) console.error(note);
+  // console.error would show it in red on a terminal under Bun, like an error.
+  if (note) process.stderr.write(`${note}\n`);
   return { repo, root, head, since: since.toISOString(), until: until.toISOString(), commits };
 }
 

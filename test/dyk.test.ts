@@ -292,6 +292,7 @@ test("the first run in a terminal asks for the default agent, saves it, and late
   await first.shows(QUESTION);
   expect(first.screen()).toContain("1) Codex");
   expect(first.screen()).toContain("2) Claude Code");
+  expect(first.screen()).not.toContain("\x1b[31m");
   for (const [asked, reply] of ["3", "claude", ""].entries()) {
     first.type(reply + "\r");
     await first.shows(QUESTION, asked + 2);
