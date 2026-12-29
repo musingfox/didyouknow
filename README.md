@@ -22,23 +22,33 @@ The repository is one plugin with one skill, in the Claude Code format, which ot
 
 ## dyk, from the terminal
 
-`dyk [repo]` has [Codex](https://developers.openai.com/codex) or [Claude Code](https://code.claude.com/docs)
-write the quiz without an agent session: it asks the agent for the quiz, serves it, and opens it in your
-browser. It takes `--since` as `didyouknow collect` does. It is not published, so run it from a clone:
-`bun <clone>/cli/dyk.ts <repo>`, or `bun link` in the clone to have `dyk` on your PATH.
+`dyk [repo]` has Codex, Claude Code, Grok Build, pi, omp, Antigravity CLI or OpenCode write the quiz without
+an agent session: it asks the agent for the quiz, serves it, and opens it in your browser. It takes `--since`
+as `didyouknow collect` does. It is not published, so run it from a clone: `bun <clone>/cli/dyk.ts <repo>`, or
+`bun link` in the clone to have `dyk` on your PATH.
 
-With both installed, the first run in a terminal asks which one to use from now on, and saves the answer in
+With several installed, the first run in a terminal asks which one to use from now on, and saves the answer in
 `~/.config/didyouknow/config.json` (under `$XDG_CONFIG_HOME` if set); delete that file to be asked again.
-`--agent codex` or `--agent claude` overrides it for one run. With only one installed, dyk uses that one.
+`--agent` with `codex`, `claude`, `grok`, `pi`, `omp`, `agy` or `opencode` overrides it for one run. With only one
+installed, dyk uses that one.
 
 `--model` chooses the model of that agent and is passed to it unchanged; it does not choose the agent. An
 example is `dyk --agent claude --model sonnet`. Without it, the agent uses your default model. When a
 model cannot be used, dyk shows the agent's own message.
 
-Codex runs in a read-only sandbox, with your configuration. Claude Code gets no tool that writes or runs
-commands, only Read, Grep and Glob, confined to the repository and dyk's temporary files. Apart from
-your default model, it runs without your settings, hooks, plugins, MCP servers and CLAUDE.md, or the repository's; settings your organization manages
-still apply.
+A commit can hold text that tries to give the agent orders, so dyk runs the agent without the means to act on
+them. Codex runs in a read-only sandbox, with your configuration. The others can write no file, run no
+command and call no MCP server or extension, and the repository's own instruction files, settings, hooks and
+extensions are not loaded. What is left differs:
+
+- Codex, Grok Build, pi and omp can read files outside the repository. The others are refused that.
+- Claude Code runs without your settings, hooks, plugins, MCP servers and CLAUDE.md, apart from your default
+  model; settings your organization manages still apply.
+- pi, omp and OpenCode run without your extensions, plugins, MCP servers and skills. OpenCode still reads your
+  global `AGENTS.md`.
+- Grok Build and Antigravity CLI have no way to turn off your own hooks, which run as in any session, or your
+  own rules and MCP servers, which the agent may see but not call.
+- Grok Build, Antigravity CLI and OpenCode keep the session in their history.
 
 ## Use
 
