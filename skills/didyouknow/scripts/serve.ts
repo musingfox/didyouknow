@@ -53,6 +53,8 @@ export async function serve(collection: Collection, input: unknown, stateDir: st
       answer: q.answer,
       chosen: null as string | null,
       correct: null as boolean | null,
+      explanation: q.explanation,
+      distractors: q.distractors,
       commits: q.commits.map((c) => c.sha),
     })),
   };

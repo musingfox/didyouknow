@@ -92,7 +92,7 @@ test("the CLI prints one URL, records each answer as it arrives, and exits once 
     since: collection.since,
     until: collection.until,
     questions: [
-      { question: "one", answer: "right", chosen: "wrong", correct: false, commits: [collection.head] },
+      { question: "one", answer: "right", chosen: "wrong", correct: false, commits: [collection.head], explanation: "E", distractors: ["wrong"] },
       { question: "two", answer: "right", chosen: null, correct: null, commits: [collection.head] },
     ],
   });
