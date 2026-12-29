@@ -1,4 +1,6 @@
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type IncomingMessage } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import type { Collection } from "./collect.ts";
 import { type EarlierQuiz, parseQuiz, render } from "./render.ts";
@@ -104,16 +106,17 @@ export async function serve(collection: Collection, input: unknown, stateDir: st
     renameSync(temporary, path);
   }
 
-  async function answer(request: Request) {
-    const body = await request.json().catch(() => null);
+  async function answer(request: IncomingMessage): Promise<[status: number, text?: string]> {
+    const body = await readBody(request);
+    if (body === undefined) return [413, "Too large"];
     const index: unknown = body?.index;
     const option: unknown = body?.option;
     const q = typeof index === "number" ? questions[index] : undefined;
     // null is 我不知道.
-    if (!q || (option !== null && (typeof option !== "string" || ![q.answer, ...q.distractors].includes(option)))) return new Response("Invalid answer", { status: 400 });
+    if (!q || (option !== null && (typeof option !== "string" || ![q.answer, ...q.distractors].includes(option)))) return [400, "Invalid answer"];
     const entry = record.questions[index as number]!;
     // A reloaded page asks again after it has shown the answers, so the first choice stands.
-    if (entry.correct !== null && entry.chosen !== option) return new Response("Already answered", { status: 409 });
+    if (entry.correct !== null && entry.chosen !== option) return [409, "Already answered"];
     entry.chosen = option as string | null;
     entry.correct = option === q.answer;
     if (record.questions.every((e) => e.correct !== null)) record.finishedAt ??= new Date().toISOString();
@@ -121,46 +124,63 @@ export async function serve(collection: Collection, input: unknown, stateDir: st
       save();
     } catch (error) {
       console.error(`Cannot save ${path}: ${(error as Error).message}`);
-      return new Response("Not saved", { status: 500 });
+      return [500, "Not saved"];
     }
     if (record.finishedAt !== null) {
       clearTimeout(idle);
       // Graceful: this response is still sent.
-      void server.stop();
+      server.close();
     }
-    return new Response(null, { status: 204 });
+    return [204];
   }
 
   const secret = `/${crypto.randomUUID()}`;
   let idle: ReturnType<typeof setTimeout>;
   function postpone() {
     clearTimeout(idle);
-    idle = setTimeout(() => void server.stop(true), idleMs);
+    idle = setTimeout(() => {
+      server.close();
+      server.closeAllConnections();
+    }, idleMs);
   }
 
-  function listen() {
-    try {
-      return Bun.serve({
-        hostname: "127.0.0.1",
-        port: 0,
-        maxRequestBodySize: 64 * 1024,
-        fetch(request, server) {
-          postpone();
-          const host = `127.0.0.1:${server.port}`;
-          const origin = request.headers.get("origin");
-          const foreign = origin === null ? request.method !== "GET" : origin !== `http://${host}`;
-          if (request.headers.get("host") !== host || foreign) return new Response("Forbidden", { status: 403 });
-          if (new URL(request.url).pathname !== secret) return new Response("Not found", { status: 404 });
-          if (request.method === "GET") return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
-          if (request.method === "POST") return answer(request);
-          return new Response("Method not allowed", { status: 405 });
-        },
-      });
-    } catch (error) {
-      throw new Error(`Cannot listen on 127.0.0.1: ${(error as Error).message}`);
-    }
+  async function reply(request: IncomingMessage): Promise<[status: number, text?: string, type?: string]> {
+    const { host, origin } = request.headers;
+    const own = `127.0.0.1:${(server.address() as AddressInfo | null)?.port}`;
+    const foreign = origin === undefined ? request.method !== "GET" : origin !== `http://${own}`;
+    if (host !== own || foreign) return [403, "Forbidden"];
+    if (request.url?.split("?")[0] !== secret) return [404, "Not found"];
+    if (request.method === "GET") return [200, html, "text/html; charset=utf-8"];
+    if (request.method === "POST") return answer(request);
+    return [405, "Method not allowed"];
   }
-  const server = listen();
+
+  const server = createServer(async (request, response) => {
+    postpone();
+    const [status, text, type = "text/plain; charset=utf-8"] = await reply(request);
+    // A connection kept open would keep the finished server running.
+    response.writeHead(status, { "content-type": type, "cache-control": "no-store", connection: "close" }).end(text);
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", (error) => reject(new Error(`Cannot listen on 127.0.0.1: ${error.message}`)));
+    server.listen(0, "127.0.0.1", resolve);
+  });
   postpone();
-  return `http://127.0.0.1:${server.port}${secret}`;
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}${secret}`;
+}
+
+/** undefined when it is too large, null when it is not JSON. */
+async function readBody(request: IncomingMessage) {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  try {
+    for await (const chunk of request) {
+      size += chunk.length;
+      if (size > 64 * 1024) return undefined;
+      chunks.push(chunk);
+    }
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    return null;
+  }
 }

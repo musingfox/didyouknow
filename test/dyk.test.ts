@@ -4,10 +4,13 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const dyk = join(import.meta.dir, "../cli/dyk.ts");
+// What npm ships, on Node.js. TEST_RUNTIME=bun runs it on Bun.
+const runtime = Bun.which(process.env.TEST_RUNTIME ?? "node")!;
+const dyk = join(import.meta.dir, "../dist/dyk.js");
 let work: string;
 
 beforeAll(() => {
+  execFileSync("bun", ["run", "build"], { cwd: join(import.meta.dir, ".."), stdio: "pipe" });
   work = mkdtempSync(join(tmpdir(), "dyk-test-"));
 });
 afterAll(() => rmSync(work, { recursive: true, force: true }));
@@ -132,7 +135,7 @@ function fixture(plan: object[] = [{ answer: good }], agents: Agent[] = ["codex"
 }
 
 function start(f: ReturnType<typeof fixture>, args: string[] = []) {
-  const child = spawn(process.execPath, [dyk, ...args], { cwd: f.repo, env: f.env, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(runtime, [dyk, ...args], { cwd: f.repo, env: f.env, stdio: ["ignore", "pipe", "pipe"] });
   const out = { stdout: "", stderr: "" };
   const url = new Promise<string>((resolve, reject) => {
     child.stdout.on("data", (chunk) => {
@@ -150,7 +153,7 @@ function start(f: ReturnType<typeof fixture>, args: string[] = []) {
 /** dyk on a pseudo-terminal: what it has shown, how often, and what the person types. */
 function onTerminal(f: ReturnType<typeof fixture>, args: string[] = []) {
   let screen = "";
-  const child = Bun.spawn([process.execPath, dyk, ...args], {
+  const child = Bun.spawn([runtime, dyk, ...args], {
     cwd: f.repo,
     env: f.env,
     terminal: { data: (_, data) => void (screen += new TextDecoder().decode(data)) },
@@ -604,7 +607,7 @@ for (const agent of ALL) {
       let screen = "";
       let replied = false;
       let answered = false;
-      const child = Bun.spawn([process.execPath, dyk], {
+      const child = Bun.spawn([runtime, dyk], {
         cwd: f.repo,
         env: f.env,
         terminal: {
