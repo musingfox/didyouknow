@@ -12,7 +12,7 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(work, { recursive: true, force: true }));
 
-const AGENTS = { codex: "Codex", claude: "Claude Code", grok: "Grok Build", pi: "pi" } as const;
+const AGENTS = { codex: "Codex", claude: "Claude Code", grok: "Grok Build", pi: "pi", omp: "omp" } as const;
 type Agent = keyof typeof AGENTS;
 const ALL = Object.keys(AGENTS) as Agent[];
 const BOTH: Agent[] = ["codex", "claude"];
@@ -33,7 +33,8 @@ const commits = stdin.match(/Read (.*commits\\.json):/)[1];
 const collection = JSON.parse(readFileSync(commits));
 const changes = Object.fromEntries(collection.commits.map(({ sha }) => [sha, readFileSync(join(dirname(commits), "changes", sha + ".diff"), "utf8")]));
 const schema = args.includes("--output-schema") ? JSON.parse(readFileSync(value("--output-schema"))) : args.includes("--json-schema") ? JSON.parse(value("--json-schema")) : undefined;
-writeFileSync(dir + "/run-" + run + ".json", JSON.stringify({ args, stdin, commits: collection, changes, schema, env: process.env, work: dirname(commits), cwd: process.cwd() }));
+const config = agent === "omp" ? JSON.parse(readFileSync(value("--config"))) : undefined;
+writeFileSync(dir + "/run-" + run + ".json", JSON.stringify({ args, stdin, commits: collection, changes, schema, config, env: process.env, work: dirname(commits), cwd: process.cwd() }));
 const print = (...lines) => lines.forEach((line) => console.log(JSON.stringify(line)));
 const message = (fields) => ({ type: "message_end", message: { role: "assistant", ...fields } });
 const agents = {
@@ -52,6 +53,10 @@ const agents = {
   pi: {
     fail: (errorMessage) => print(message({ content: [], stopReason: "error", errorMessage })),
     answer: (text) => print(message({ content: [{ type: "text", text: "Reading." }] }), message({ content: [{ type: "thinking", thinking: "Hm." }, { type: "text", text }], stopReason: "stop" })),
+  },
+  omp: {
+    fail: (errorMessage) => print(message({ content: [], stopReason: "error", errorMessage })),
+    answer: (text, data) => print(message({ content: [{ type: "text", text }] }), ...(data ? [{ type: "tool_execution_end", toolName: "yield", isError: false, result: { details: { data } } }] : [])),
   },
 };
 const step = JSON.parse(readFileSync(dir + "/plan.json"))[run];
@@ -221,6 +226,17 @@ for (const agent of ALL) {
     if (agent === "pi") {
       for (const flag of ["-p", "--no-session", "--no-extensions", "--no-mcp", "--no-skills", "--no-prompt-templates", "--no-context-files", "--no-approve"]) expect(call.args).toContain(flag);
       expect(value("--tools")).toBe("read,grep,find,ls");
+    }
+    if (agent === "omp") {
+      for (const flag of ["-p", "--no-session", "--no-tools", "--no-extensions", "--no-skills", "--no-rules", "--no-context-files", "--no-lsp"]) expect(call.args).toContain(flag);
+      expect(value("--tools")).toBe("read,grep,glob");
+      expect(value("--approval-mode")).toBe("always-ask");
+      expect(call.config.fetch.enabled).toBe(false);
+      const { enabled, rules: [rule] } = call.config.toolInterceptor;
+      expect(enabled).toBe(true);
+      expect(rule.tools).toEqual(["read", "grep", "glob"]);
+      for (const address of ["ssh://host/etc/hosts", "issue://1", "local:/x"]) expect(address).toMatch(new RegExp(rule.pattern));
+      expect(call.work).not.toMatch(new RegExp(rule.pattern));
     }
     expect(call.cwd).toBe(realpathSync(f.repo));
     expect(call.commits.commits.map((c: { subject: string }) => c.subject)).toEqual(["second", "first"]);

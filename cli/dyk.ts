@@ -21,7 +21,7 @@ const USAGE = `Usage: dyk [repo] [--agent <agent>] [--model <model>] [--since 7d
 
 Has an agent write a quiz about the repository's recent commits, then serves it and opens it in your browser.
 
---agent  who writes the quiz this run: codex, claude, grok or pi. Without it, dyk uses
+--agent  who writes the quiz this run: codex, claude, grok, pi or omp. Without it, dyk uses
          your default agent. The first run in a terminal with several installed asks for it and saves it in
          ${CONFIG_PATH}; delete that file to be asked again.
 --model  the model that agent uses, passed to it unchanged. It does not choose the agent. Without it, the
@@ -160,6 +160,45 @@ const AGENTS: Record<string, Agent> = {
     error: (stdout) => lastMessage(stdout)?.errorMessage,
     failed: (stdout) => lastMessage(stdout)?.stopReason === "error",
   },
+  omp: {
+    name: "omp",
+    args({ work, model }) {
+      const [schema, config] = [join(work, "schema.json"), join(work, "omp.yml")];
+      writeFileSync(schema, JSON.stringify(SCHEMA));
+      writeFileSync(config, JSON.stringify({
+        // The file tools also take addresses: https:, ssh: to any host, issue: through gh.
+        fetch: { enabled: false },
+        toolInterceptor: { enabled: true, rules: [{ tools: ["read", "grep", "glob"], pattern: ":/", message: "Only local paths are allowed." }] },
+        // A second model that reviews every turn.
+        advisor: { enabled: false },
+      }));
+      return [
+        "-p",
+        ...model,
+        "--mode", "json",
+        "--no-session",
+        "--no-title",
+        "--no-tools",
+        "--tools", "read,grep,glob",
+        "--approval-mode", "always-ask",
+        "--output-schema", schema,
+        "--config", config,
+        "--no-extensions",
+        "--no-skills",
+        "--no-rules",
+        "--no-context-files",
+        "--no-lsp",
+        "--add-dir", work,
+      ];
+    },
+    answer({ stdout }) {
+      const result = jsonLines(stdout).findLast((event) => event.type === "tool_execution_end" && event.toolName === "yield" && !event.isError);
+      if (result?.result?.details?.data === undefined) throw new Error("the answer has no result");
+      return JSON.stringify(result.result.details.data);
+    },
+    error: (stdout) => lastMessage(stdout)?.errorMessage,
+    failed: (stdout) => lastMessage(stdout)?.stopReason === "error",
+  },
 };
 
 /** --restricted ignores the person's settings, so only their default model is handed over. */
@@ -191,7 +230,7 @@ function resultError(stdout: string): string | undefined {
   return result?.result || result?.errors?.join("; ") || result?.subtype;
 }
 
-/** The last assistant message of pi. */
+/** The last assistant message of pi, or of omp, which grew out of it. */
 const lastMessage = (stdout: string) =>
   jsonLines(stdout).findLast((event) => event.type === "message_end" && event.message?.role === "assistant")?.message;
 
