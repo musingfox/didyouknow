@@ -9,13 +9,17 @@
   },
   "type": "module",
   "bin": {
-    "dyk": "cli/dyk.ts"
+    "dyk": "dist/dyk.js"
   },
   "files": [
-    "cli",
-    "skills"
+    "dist"
   ],
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
+    "build": "bun build cli/dyk.ts --target=node --outfile=dist/dyk.js && cp skills/didyouknow/scripts/template.html skills/didyouknow/scripts/guide.md dist/",
+    "prepack": "bun run build",
     "test": "bun test",
     "typecheck": "tsc --noEmit"
   },

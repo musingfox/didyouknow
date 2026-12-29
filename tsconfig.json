@@ -6,6 +6,8 @@
     "allowImportingTsExtensions": true,
     "noEmit": true,
     "strict": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
     "noUncheckedIndexedAccess": true,
     "skipLibCheck": true,
     "types": [

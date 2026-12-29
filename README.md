@@ -4,7 +4,7 @@ Agents changed your repository. Do you know what you ended up with? didyouknow h
 commits of a period and write a quiz about the behaviour and decisions in them. You answer it in a web
 page, which ends with a summary of the changes and the ones you missed.
 
-Needs git and [Bun](https://bun.sh).
+Needs git, and [Node.js](https://nodejs.org) 22.18 or later or [Bun](https://bun.sh).
 
 ## Install
 
@@ -24,8 +24,11 @@ The repository is one plugin with one skill, in the Claude Code format, which ot
 
 `dyk [repo]` has Codex, Claude Code, Grok Build, pi, omp, Antigravity CLI or OpenCode write the quiz without
 an agent session: it asks the agent for the quiz, serves it, and opens it in your browser. Install it with
-`bun add -g dyk-quiz`, or try it once in a repository with `bunx dyk-quiz`. Like the skill, it covers what is
-new since your last finished quiz; `--since` takes `12h`, `7d`, `2w` or a date such as `2026-01-31` instead.
+`npm install -g dyk-quiz`, or try it once in a repository with `npx dyk-quiz`. `bun add -g dyk-quiz` and
+`bunx dyk-quiz` do the same; on a computer with only Bun, use `bunx`, because an installed `dyk` starts Node.js.
+
+Like the skill, it covers what is new since your last finished quiz; `--since` takes `12h`, `7d`, `2w` or a date
+such as `2026-01-31` instead.
 
 With several installed, the first run in a terminal asks which one to use from now on, and saves the answer in
 `~/.config/didyouknow/config.json` (under `$XDG_CONFIG_HOME` if set); remove `agent` there to be asked again.

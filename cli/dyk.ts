@@ -1,8 +1,8 @@
-#!/usr/bin/env bun
+#!/usr/bin/env node
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { accessSync, constants as access, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { constants, homedir, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { collect, parseSince, type Collection } from "../skills/didyouknow/scripts/collect.ts";
@@ -310,17 +310,28 @@ const lastMessage = (stdout: string) =>
 
 const textOf = (content: { type: string; text?: string }[] = []) => content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("");
 
+const onPath = (command: string) =>
+  (process.env.PATH ?? "").split(delimiter).some((directory) =>
+    ["", ...(process.env.PATHEXT?.split(";") ?? [])].some((extension) => {
+      try {
+        accessSync(join(directory, command + extension), access.X_OK);
+        return true;
+      } catch {
+        return false;
+      }
+    }));
+
 async function chooseAgent(requested: string | undefined) {
   const supported = Object.keys(AGENTS);
   const names = supported.map((command) => `${AGENTS[command]!.name} (${command})`).join(", ");
   const chosen = (command: string) => ({ command, agent: AGENTS[command]! });
   if (requested !== undefined) {
     if (!supported.includes(requested)) throw new Error(`Unsupported agent "${requested}". Supported: ${supported.join(", ")}`);
-    if (!Bun.which(requested)) throw new Error(`${AGENTS[requested]!.name} is not installed: there is no ${requested} command on PATH.`);
+    if (!onPath(requested)) throw new Error(`${AGENTS[requested]!.name} is not installed: there is no ${requested} command on PATH.`);
     return chosen(requested);
   }
   const config = readConfig();
-  const installed = supported.filter((command) => Bun.which(command));
+  const installed = supported.filter((command) => onPath(command));
   const saved = config.agent;
   if (saved !== undefined) {
     if (typeof saved === "string" && installed.includes(saved)) {
