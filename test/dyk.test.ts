@@ -127,13 +127,18 @@ function onTerminal(f: ReturnType<typeof fixture>, args: string[] = []) {
   });
   const shows = (text: string, times = 1) => until(() => screen.split(text).length > times);
   const type = (input: string) => void child.terminal!.write(input);
+  const interruptAndClose = () => {
+    child.kill("SIGINT");
+    child.terminal!.close();
+    return child.exited;
+  };
   const url = () => /http:\/\/127\.0\.0\.1:\d+\/[0-9a-f-]{36}/.exec(screen)?.[0];
   const exited = async () => {
     const code = await child.exited;
     child.terminal!.close();
     return code;
   };
-  return { shows, type, url, exited, screen: () => screen };
+  return { shows, type, interruptAndClose, url, exited, screen: () => screen };
 }
 
 const configPath = (f: ReturnType<typeof fixture>) => join(f.config, "didyouknow", "config.json");
@@ -334,6 +339,15 @@ for (const [key, input, code] of [["Ctrl-C", "\x03", 130], ["the end of input", 
     expect(f.calls()).toEqual([]);
   });
 }
+
+test("a second signal while dyk stops, as from a closing terminal, does not keep it from cleaning up", async () => {
+  const f = fixture([{ hang: true }]);
+  const run = onTerminal(f);
+  await until(() => existsSync(join(f.fake, "pids")));
+  await run.interruptAndClose();
+  expect(readdirSync(f.tmp)).toEqual([]);
+  for (const pid of readFileSync(join(f.fake, "pids"), "utf8").split(" ")) expect(() => process.kill(Number(pid), 0)).toThrow();
+});
 
 test("--agent neither asks nor reads or changes the saved default", async () => {
   const f = fixture(undefined, BOTH);

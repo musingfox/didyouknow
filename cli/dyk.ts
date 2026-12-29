@@ -329,7 +329,8 @@ async function runAgent(command: string, agent: Agent, args: string[], cwd: stri
     try {
       if (child.pid !== undefined) process.kill(-child.pid, signal);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+      // macOS answers EPERM when the group has ended and only waits to be reaped.
+      if (!["ESRCH", "EPERM"].includes((error as NodeJS.ErrnoException).code!)) throw error;
     }
   };
   let force: ReturnType<typeof setTimeout> | undefined;
