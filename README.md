@@ -59,8 +59,10 @@ Name the skill, as above. An agent with many skills installed may show its model
 a plain "quiz me" gets a quiz the agent makes up on its own.
 
 The agent serves the page on your own machine with `didyouknow serve`, and your answers are recorded in
-`~/.local/state/didyouknow/<root commit>/` (under `$XDG_STATE_HOME` if set), one JSON file per quiz. When
-it cannot serve, you get a single offline HTML file instead, and nothing is recorded.
+`~/.local/state/didyouknow/<root commit>/` (under `$XDG_STATE_HOME` if set), one JSON file per quiz. The
+page lists the earlier quizzes of the same repository from those local records; open one to see the questions
+you answered, your choices and the right answers. When the agent cannot serve, you get a single offline HTML
+file instead, with no history in it, and nothing is recorded.
 
 Standing wishes about the questions go in `~/.config/didyouknow/prompt.md`, as plain text. A team can share
 its own in `.didyouknow/prompt.md` at the top of the repository. Your agent shows you that text and asks before

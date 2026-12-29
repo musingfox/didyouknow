@@ -1,7 +1,7 @@
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Collection } from "./collect.ts";
-import { parseQuiz, render } from "./render.ts";
+import { type EarlierQuiz, parseQuiz, render } from "./render.ts";
 
 export function lastFinishedQuiz(stateDir: string, root: string) {
   const directory = join(stateDir, root);
@@ -29,15 +29,43 @@ export function lastFinishedQuiz(stateDir: string, root: string) {
   return last;
 }
 
+/** Newest first. What cannot be read is reported and left out. */
+function earlierQuizzes(directory: string): EarlierQuiz[] {
+  const leaveOut = (path: string, error: unknown) => console.error(`Cannot read ${path}: ${(error as Error).message}. The quiz goes on without it in the history.`);
+  let names: string[] = [];
+  try {
+    names = readdirSync(directory);
+  } catch (error) {
+    leaveOut(directory, error);
+  }
+  const text = (value: unknown) => typeof value === "string";
+  const quizzes = names.filter((n) => n.endsWith(".json")).flatMap((name) => {
+    const path = join(directory, name);
+    try {
+      const { startedAt, questions } = JSON.parse(readFileSync(path, "utf8"));
+      const valid = text(startedAt) && !Number.isNaN(Date.parse(startedAt)) && Array.isArray(questions) && questions.every((q) =>
+        text(q?.question) && text(q.answer) && (q.chosen === null || text(q.chosen)) && (q.correct === null || typeof q.correct === "boolean") &&
+        (q.explanation === undefined || text(q.explanation)) && (q.distractors === undefined || (Array.isArray(q.distractors) && q.distractors.every(text))));
+      if (!valid) throw new Error("not a quiz record");
+      const answered = questions.filter((q: { correct: boolean | null }) => q.correct !== null)
+        .map(({ question, answer, chosen, correct, explanation, distractors }: EarlierQuiz["questions"][number]) => ({ question, answer, chosen, correct, explanation, distractors }));
+      return answered.length === 0 ? [] : [{ startedAt, total: questions.length, questions: answered }];
+    } catch (error) {
+      leaveOut(path, error);
+      return [];
+    }
+  });
+  return quizzes.sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
+}
+
 /** Serves the quiz on loopback, records each answer under stateDir, and returns the page's URL. */
 export async function serve(collection: Collection, input: unknown, stateDir: string, idleMs = 3_600_000) {
-  const html = await render(collection, input, true);
+  const { questions } = parseQuiz(input, collection);
   const { root, head } = collection;
   if (root === null) throw new Error("Cannot record a quiz on a shallow clone: without the root commit the record has no place to go. Use render instead.");
   // root becomes a directory name, and commits.json is a file anyone can write.
   if (!/^[0-9a-f]{40,64}$/.test(root)) throw new Error("commits.json has no root commit; run collect again");
 
-  const { questions } = parseQuiz(input, collection);
   const startedAt = new Date().toISOString();
   const record = {
     version: 1,
@@ -53,6 +81,8 @@ export async function serve(collection: Collection, input: unknown, stateDir: st
       answer: q.answer,
       chosen: null as string | null,
       correct: null as boolean | null,
+      explanation: q.explanation,
+      distractors: q.distractors,
       commits: q.commits.map((c) => c.sha),
     })),
   };
@@ -67,6 +97,7 @@ export async function serve(collection: Collection, input: unknown, stateDir: st
   } catch (error) {
     throw new Error(`Cannot write records to ${directory}: ${(error as Error).message}`);
   }
+  const html = await render(collection, input, earlierQuizzes(directory));
 
   function save() {
     writeFileSync(temporary, `${JSON.stringify(record, null, 2)}\n`);
