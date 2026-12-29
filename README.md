@@ -1,8 +1,8 @@
 # didyouknow
 
 Agents changed your repository. Do you know what you ended up with? didyouknow has your agent read the
-commits of a period and write a quiz about the behaviour and decisions in them. You answer it in a single
-offline HTML page, which ends with a summary of the changes and the ones you missed.
+commits of a period and write a quiz about the behaviour and decisions in them. You answer it in a web
+page, which ends with a summary of the changes and the ones you missed.
 
 Needs git and [Bun](https://bun.sh).
 
@@ -26,6 +26,10 @@ Ask the agent: "Use didyouknow to quiz me on this repo's last 7 days."
 
 Name the skill, as above. An agent with many skills installed may show its model only their names, and then
 a plain "quiz me" gets a quiz the agent makes up on its own.
+
+The agent serves the page on your own machine with `didyouknow serve`, and your answers are recorded in
+`~/.local/state/didyouknow/<root commit>/` (under `$XDG_STATE_HOME` if set), one JSON file per quiz. When
+it cannot serve, you get a single offline HTML file instead, and nothing is recorded.
 
 Standing wishes about the questions go in `~/.config/didyouknow/prompt.md`, as plain text.
 

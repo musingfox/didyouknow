@@ -12,6 +12,9 @@ export interface Commit {
 
 export interface Collection {
   repo: string;
+  /** null in a shallow clone, where the root commit is not there to be found */
+  root: string | null;
+  head: string;
   since: string;
   until: string;
   commits: Commit[];
@@ -36,21 +39,23 @@ export function parseSince(value: string, now = new Date()): Date {
 
 export function collect(repoPath: string, since: Date): Collection {
   const until = new Date();
-  const output = execFileSync(
-    "git",
-    [
-      "-C", repoPath,
-      "-c", "core.quotePath=false",
-      "log", "--no-merges", "--no-renames", "--no-show-signature", "--no-color", "--numstat",
-      // Plain --since stops at the first older commit, which drops commits after a rebase or clock skew.
-      `--since-as-filter=${since.toISOString()}`,
-      "--format=%x1e%H%x1f%cI%x1f%s%x1f%b%x1f",
-    ],
-    { encoding: "utf8", maxBuffer: 1024 ** 3, stdio: ["ignore", "pipe", "pipe"] },
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-C", repoPath, ...args], { encoding: "utf8", maxBuffer: 1024 ** 3, stdio: ["ignore", "pipe", "pipe"] });
+  const head = git("rev-parse", "--verify", "HEAD").trim();
+  const shallow = git("rev-parse", "--is-shallow-repository").trim() === "true";
+  // Histories with several roots need one that every clone agrees on.
+  const root = shallow ? null : git("rev-list", "--max-parents=0", head).trim().split("\n").sort()[0]!;
+  const output = git(
+    "-c", "core.quotePath=false",
+    "log", "--no-merges", "--no-renames", "--no-show-signature", "--no-color", "--numstat",
+    // Plain --since stops at the first older commit, which drops commits after a rebase or clock skew.
+    `--since-as-filter=${since.toISOString()}`,
+    "--format=%x1e%H%x1f%cI%x1f%s%x1f%b%x1f",
+    head,
   );
   const commits = output.split("\x1e").slice(1).map(parseCommit);
   if (commits.length === 0) throw new Error(`No commits in ${resolve(repoPath)} since ${since.toISOString()}`);
-  return { repo: resolve(repoPath), since: since.toISOString(), until: until.toISOString(), commits };
+  return { repo: resolve(repoPath), root, head, since: since.toISOString(), until: until.toISOString(), commits };
 }
 
 function parseCommit(record: string): Commit {
