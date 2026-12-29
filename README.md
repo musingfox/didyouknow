@@ -22,10 +22,22 @@ The repository is one plugin with one skill, in the Claude Code format, which ot
 
 ## dyk, from the terminal
 
-`dyk [repo]` has [Codex](https://developers.openai.com/codex) write the quiz without an agent session: it asks
-Codex for the quiz in a read-only sandbox, serves it, and opens it in your browser. It takes `--since` as
-`didyouknow collect` does, `--model`, and `--agent codex`, the only agent so far. It is not published, so run it
-from a clone: `bun <clone>/cli/dyk.ts <repo>`, or `bun link` in the clone to have `dyk` on your PATH.
+`dyk [repo]` has [Codex](https://developers.openai.com/codex) or [Claude Code](https://code.claude.com/docs)
+write the quiz without an agent session: it asks the agent for the quiz, serves it, and opens it in your
+browser. It takes `--since` as `didyouknow collect` does. It is not published, so run it from a clone:
+`bun <clone>/cli/dyk.ts <repo>`, or `bun link` in the clone to have `dyk` on your PATH.
+
+`--agent codex` or `--agent claude` chooses who writes the quiz. With only one of the two installed, you can
+leave it out.
+
+`--model` chooses the model of that agent and is passed to it unchanged; it does not choose the agent. An
+example is `dyk --agent claude --model sonnet`. Without it, Codex takes the model from your configuration,
+while Claude Code, which runs without your settings, uses its own default.
+
+Codex runs in a read-only sandbox, with your configuration. Claude Code gets no tool that writes or runs
+commands, only Read, Grep and Glob, confined to the repository and dyk's temporary files. It runs without your
+settings, hooks, plugins, MCP servers and CLAUDE.md, or the repository's; settings your organization manages
+still apply.
 
 ## Use
 
