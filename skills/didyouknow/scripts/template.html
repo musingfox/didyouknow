@@ -47,6 +47,9 @@
     --no: light-dark(#cb1d63, #ff92ad);
     --no-fill: light-dark(#ffe9f0, #381525);
     --no-ink: light-dark(#621639, #fdd3e8);
+    --skip: light-dark(#0d74ce, #70b8ff);
+    --skip-fill: light-dark(#e6f4fe, #0d2847);
+    --skip-ink: light-dark(#113264, #c2e6ff);
     --primary: light-dark(#ef5f00, #f76b15);
     --primary-hover: light-dark(#f76b15, #ff801f);
     --primary-ink: #111110;
@@ -93,25 +96,30 @@
   .plot { flex: 1; min-width: 0; overflow-x: auto; scroll-padding-left: var(--fade); scrollbar-width: thin; isolation: isolate; mask-image: linear-gradient(to right, transparent, #000 var(--fade)); }
   .track { position: relative; flex: 1 0 auto; padding-left: var(--fade); }
   .points li { position: relative; flex: 1 0 2.5rem; }
-  .track svg { position: absolute; top: var(--above); left: var(--fade); width: calc(100% - var(--fade)); height: var(--high); overflow: visible; z-index: 1; fill: none; stroke-linejoin: round; pointer-events: none; }
-  .track path { vector-effect: non-scaling-stroke; }
-  .track .grades { stroke: var(--edge); }
-  .track .trend { stroke: var(--ring); stroke-width: 2; }
+  .track > i { position: absolute; z-index: 1; top: calc(var(--above) + var(--high) * (100 - var(--at)) / 100); left: var(--fade); right: 0; height: 1px; background: var(--edge); }
   .visit { display: block; width: 100%; max-width: 4rem; margin: auto; padding: calc(var(--above) + var(--high) + .5rem) 0 .25rem; border-radius: .5rem; text-align: center; cursor: pointer; }
   .visit:hover { --ground: var(--fill-strong); background: var(--ground); }
   .visit[aria-current] { --ground: var(--current); background: var(--ground); }
   .visit:focus-visible { outline-offset: -2px; }
   .visit span { display: block; color: var(--soft); }
   .visit b { display: block; font-weight: 600; }
-  .dot { z-index: 2; width: .625rem; height: .625rem; border-radius: 999px; background: var(--ring); }
-  .visit .dot { position: absolute; top: calc(var(--above) + var(--high) * (100 - var(--at)) / 100); left: 50%; translate: -50% -50%; }
-  .dot.partial { border: 2px solid var(--soft); border-radius: 0; background: var(--ground); rotate: 45deg; }
-  .dot.now { box-shadow: 0 0 0 2px var(--ground), 0 0 0 4px var(--ring); }
-  .legend { display: flex; align-items: center; gap: .5rem; padding: .5rem .75rem 0; font-size: .75rem; color: var(--soft); }
-  .legend .dot { --ground: transparent; }
+  .split { display: flex; }
+  .visit .split { position: absolute; z-index: 2; top: var(--above); left: 50%; flex-direction: column-reverse; width: 1.25rem; height: var(--high); translate: -50%; }
+  .visit .part + .part { border-bottom: 2px solid var(--ground); }
+  .part { forced-color-adjust: none; }
+  .part.ok { background: var(--ok); }
+  .part.skip { background: radial-gradient(circle, var(--skip) 1px, transparent 1.6px) 0 0 / 5px 5px, var(--skip-fill); }
+  .part.no { background: repeating-linear-gradient(135deg, var(--no) 0 3px, var(--no-fill) 3px 5.5px); }
+  .part.none { outline: 1px dashed var(--soft); outline-offset: -1px; }
+  .legend { display: flex; flex-wrap: wrap; gap: .25rem .9rem; font-variant-numeric: tabular-nums; }
+  .legend li { display: flex; align-items: center; gap: .4rem; }
+  .legend .part { width: .875rem; height: .875rem; }
+  .past .legend { padding: .5rem .75rem 0; font-size: .75rem; color: var(--soft); }
+  #view > .legend { margin-top: .75rem; }
   .icon { flex: none; width: 1.1rem; height: 1.1rem; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
   .icon.ok { color: var(--ok); }
-  .icon.no, .icon.skip { color: var(--no); }
+  .icon.no { color: var(--no); }
+  .icon.skip { color: var(--skip); }
 
   .work { padding: 1.25rem 0 3rem 3rem; }
   .work > * { max-width: 42rem; }
@@ -132,6 +140,7 @@
   .badge .icon { width: .75rem; height: .75rem; }
   .badge.ok { color: var(--ok-ink); }
   .badge.no { color: var(--no-ink); }
+  .badge.skip { color: var(--skip-ink); }
   .option .badge { margin-top: .2rem; }
   .verdict { display: flex; align-items: center; gap: .6rem; margin-top: 2.25rem; font-size: 1.25rem; font-weight: 650; line-height: 1.5; }
   .verdict .icon { width: 1.4rem; height: 1.4rem; }
@@ -163,9 +172,10 @@
   .grade { font-size: 1.5rem; font-weight: 700; line-height: 1.4; }
   .percent { font-size: 4.5rem; font-weight: 750; font-variant-numeric: tabular-nums; line-height: 1.1; letter-spacing: -.03em; }
   .percent small { margin-left: .15em; font-size: .45em; letter-spacing: 0; }
-  .tally .progress { position: relative; height: .75rem; margin: 1rem 0 .6rem; }
-  .tally .progress i { position: absolute; top: 0; width: 2px; height: 100%; background: var(--canvas); box-shadow: 0 0 0 .5px var(--edge); }
-  .tally .advice { color: var(--soft); }
+  .tally .split { position: relative; height: .75rem; margin: 1rem 0 .6rem; overflow: hidden; border-radius: 999px; }
+  .tally .split i { position: absolute; top: 0; width: 2px; height: 100%; background: var(--canvas); box-shadow: 0 0 0 .5px var(--edge); }
+  .tally .legend { font-size: .9375rem; }
+  .tally .advice { margin-top: .6rem; color: var(--soft); }
   .tally + .why { margin-top: 1.5rem; }
   /* Not display: none, which would play the reaction again on the way back. */
   .reviewing .mascot { visibility: hidden; }
@@ -329,6 +339,7 @@
     html:not(.reviewing) .place { display: flex; align-items: end; min-height: 4.4rem; }
     .final .mascot { top: .5rem; left: calc(50% - 5.5rem); width: 11rem; height: 11rem; }
     .tally { min-height: 0; padding: 12.25rem 0 0; text-align: center; }
+    .tally .legend { justify-content: center; }
     h1 { font-size: 1.375rem; }
     .score { font-size: 1.625rem; }
     .options:has(.is) li:has(.rest) { display: none; }
@@ -399,7 +410,7 @@ const done = () => data.questions.filter((_, i) => answered(i)).length;
 const known = (i) => answers[i] === data.questions[i].answer;
 // null is 我不知道.
 const kind = (i) => (known(i) ? "ok" : answers[i] === null ? "skip" : "no");
-const WORD = { ok: "知道", no: "答錯", skip: "不知道" };
+const WORD = { ok: "知道", no: "答錯", skip: "不知道", none: "沒答" };
 const VERDICT = { ok: "你知道這件事", no: "和你想的不一樣", skip: "現在你知道了" };
 const PATHS = { ok: "M4 10.5l4 4 8-9", no: "M5 5l10 10M15 5L5 15", skip: "M7.4 7.3a2.7 2.7 0 1 1 3.9 2.5c-.8.5-1.3 1-1.3 1.9M10 14.8v.1" };
 const unsaved = [];
@@ -443,7 +454,7 @@ const outcome = (choice, answer, chosen) => {
   return { className: "option " + (right ? "is" : mine ? "mine" : "rest"),
     mark: (right || mine) && el("span", { className: "badge " + (right ? "ok" : "no") }, icon(right ? "ok" : "no"), right && mine ? "你選對了" : right ? "實際上" : "你選的") };
 };
-const badge = (i) => el("span", { className: "badge " + (known(i) ? "ok" : "no") }, icon(kind(i)), WORD[kind(i)]);
+const badge = (i) => el("span", { className: "badge " + kind(i) }, icon(kind(i)), WORD[kind(i)]);
 const key = (textContent) => el("kbd", { className: "kbd", textContent });
 
 function progress(value, max, label) {
@@ -479,27 +490,42 @@ function index(scrolled = 0) {
 
 const when = (iso) => new Date(iso).toLocaleString("zh-Hant", { dateStyle: "long", timeStyle: "short" });
 const knownIn = (quiz) => quiz.questions.filter((q) => q.correct).length;
+const kindIn = (q) => (q.correct ? "ok" : q.chosen === null ? "skip" : "no");
+
+function count(kinds, total) {
+  const counts = { ok: 0, skip: 0, no: 0, none: total - kinds.length };
+  for (const kind of kinds) counts[kind]++;
+  return counts;
+}
+const countNow = () => count(data.questions.map((_, i) => kind(i)), total);
+const inWords = (counts) => Object.entries(counts).filter(([part, n]) => part !== "none" || n > 0).map(([part, n]) => `${WORD[part]} ${n} 題`);
+const part = (name) => el("span", { className: "part " + name });
+const legend = (parts, words) => el("ul", { className: "legend" }, words.map((word, n) => el("li", {}, part(parts[n]), word)));
+const split = (counts, total) => el("div", { className: "split" }, Object.entries(counts).filter(([, n]) => n > 0).map(([name, n]) => {
+  const node = part(name);
+  node.style.flex = `0 0 ${(n / total) * 100}%`;
+  return node;
+}));
 
 function past() {
-  const quizzes = data.history.map((quiz, n) => ({ startedAt: quiz.startedAt, label: day(quiz.startedAt), known: knownIn(quiz), total: quiz.total, partial: quiz.questions.length < quiz.total, shown: n === opened, open: () => review(n) }));
-  if (at === total) quizzes.unshift({ startedAt: loadedAt, label: "這次", known: data.questions.filter((_, i) => known(i)).length, total, now: true, shown: opened === null, open: () => (opened === null ? go(total) : back()) });
-  // Rounded down like the results, so that a point never reaches a grade the person did not.
-  for (const quiz of quizzes) quiz.percent = Math.floor((quiz.known / quiz.total) * 100);
-  const line = quizzes.flatMap(({ partial, percent }, n) => (partial ? [] : [`${quizzes.length - n - .5} ${100 - percent}`]));
+  const quizzes = data.history.map((quiz, n) => ({ startedAt: quiz.startedAt, label: day(quiz.startedAt), counts: count(quiz.questions.map(kindIn), quiz.total), total: quiz.total, shown: n === opened, open: () => review(n) }));
+  if (at === total) quizzes.unshift({ startedAt: loadedAt, label: "這次", counts: countNow(), total, now: true, shown: opened === null, open: () => (opened === null ? go(total) : back()) });
   const placed = (node, percent) => {
     node.style.setProperty("--at", percent);
     return node;
   };
-  const dot = ({ partial, now }) => el("span", { className: "dot" + (partial ? " partial" : now ? " now" : "") });
+  const partial = quizzes.some(({ counts }) => counts.none > 0);
   return el("section", { className: "past", ariaLabel: "之前幾次" }, el("h2", { className: "cap", textContent: "之前幾次" }),
     el("div", { className: "chart" },
       el("ul", { className: "scale" }, GRADES.map(({ from, name }) => placed(el("li", {}, el("span", { textContent: name }), el("span", { textContent: from * 100 + "%" })), from * 100))),
-      el("div", { className: "plot", id: "plot" }, el("div", { className: "track" },
-        lines(quizzes.length, { grades: GRADES.map(({ from }) => `M0 ${100 - from * 100}H${quizzes.length}`).join(""), trend: line.length > 1 ? "M" + line.join("L") : "" }),
-        el("ul", { className: "points" }, quizzes.map((quiz) => el("li", {},
-          el("button", { type: "button", className: "visit", "aria-current": quiz.shown ? "true" : null, ariaLabel: `${quiz.now ? "這次，" : ""}${when(quiz.startedAt)}，${quiz.total} 題裡知道 ${quiz.known} 題，${quiz.percent}%${quiz.partial ? "，沒答完" : ""}`, onclick: quiz.open, onfocus: showWhole },
-            placed(dot(quiz), quiz.percent), el("b", { textContent: quiz.percent + "%" }), el("span", { textContent: quiz.label })))))))),
-    quizzes.some(({ partial }) => partial) && el("p", { className: "legend" }, dot({ partial: true }), "沒答完"));
+      el("div", { className: "plot", id: "plot" }, el("div", { className: "track" }, GRADES.map(({ from }) => placed(el("i"), from * 100)),
+        el("ul", { className: "points" }, quizzes.map(({ startedAt, label, counts, total, now, shown, open }) => {
+          // Rounded down like the results, so that the number never reaches a grade the person did not.
+          const percent = Math.floor((counts.ok / total) * 100) + "%";
+          return el("li", {}, el("button", { type: "button", className: "visit", "aria-current": shown ? "true" : null, ariaLabel: `${now ? "這次，" : ""}${when(startedAt)}，${total} 題裡${inWords(counts).join("、")}，${percent}${counts.none > 0 ? "，沒答完" : ""}`, onclick: open, onfocus: showWhole },
+            split(counts, total), el("b", { textContent: percent }), el("span", { textContent: label })));
+        }))))),
+    legend(["ok", "skip", "no", "none"], [WORD.ok, WORD.skip, WORD.no, ...(partial ? ["沒答完"] : [])]));
 }
 
 // Browsers leave a focused point cut off at the edge. Only for the keyboard: under a pointer the point would move away from the click.
@@ -508,20 +534,6 @@ function showWhole({ target }) {
   const point = target.getBoundingClientRect(), plot = $("plot").getBoundingClientRect();
   const fade = parseFloat(getComputedStyle($("plot")).scrollPaddingLeft);
   $("plot").scrollLeft += Math.min(point.left - plot.left - fade, 0) + Math.max(point.right - plot.right, 0);
-}
-
-function lines(width, paths) {
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("viewBox", `0 0 ${width} 100`);
-  svg.setAttribute("preserveAspectRatio", "none");
-  svg.setAttribute("aria-hidden", "true");
-  for (const [name, d] of Object.entries(paths)) {
-    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    path.setAttribute("class", name);
-    path.setAttribute("d", d);
-    svg.append(path);
-  }
-  return svg;
 }
 
 function review(n) {
@@ -533,10 +545,11 @@ function review(n) {
   const quiz = data.history[n];
   const unanswered = quiz.total - quiz.questions.length;
   const heading = el("h1", { className: "score", tabIndex: -1, textContent: `${quiz.total} 件事裡，你知道 ${knownIn(quiz)} 件` });
-  $("view").replaceChildren(el("p", { className: "place", textContent: when(quiz.startedAt) + " 的測驗" }), heading,
+  const counts = count(quiz.questions.map(kindIn), quiz.total);
+  $("view").replaceChildren(el("p", { className: "place", textContent: when(quiz.startedAt) + " 的測驗" }), heading, legend(Object.keys(counts), inWords(counts)),
     ...(unanswered > 0 ? [el("p", { className: "why", textContent: `那次沒答完，還有 ${unanswered} 題沒答。之後可能會再考，所以不列在這裡。` })] : []),
     ...quiz.questions.map((q) => {
-      const kind = q.correct ? "ok" : q.chosen === null ? "skip" : "no";
+      const kind = kindIn(q);
       const choices = new Set([q.answer, q.chosen ?? q.answer, ...(q.distractors ?? [])]);
       return el("section", { className: "change" }, el("h2", { textContent: q.question }),
         el("ul", { className: "options" }, [...choices].map((choice) => {
@@ -653,16 +666,18 @@ function tally(heading) {
   // Rounded down, so that the number never says a grade the person did not reach.
   const percent = Math.floor(share() * 100);
   const number = el("span");
-  const bar = progress(percent, 100, "答對率");
+  const counts = countNow();
+  const bar = split(counts, total);
+  Object.assign(bar, { role: "img", ariaLabel: `答對率 ${percent}%` });
   bar.append(...GRADES.slice(1).map(({ from }) => {
     const mark = el("i");
     mark.style.left = from * 100 + "%";
     return mark;
   }));
-  if (!graded && !matchMedia("(prefers-reduced-motion: reduce)").matches) bar.firstChild.animate({ width: ["0%", percent + "%"] }, { duration: 1100, easing: "cubic-bezier(.2, .8, .2, 1)" });
+  if (!graded && !matchMedia("(prefers-reduced-motion: reduce)").matches) bar.animate({ clipPath: ["inset(0 100% 0 0)", "inset(0)"] }, { duration: 1100, easing: "cubic-bezier(.2, .8, .2, 1)" });
   countUp(number, percent);
   return el("div", { className: "tally" }, el("p", { className: "grade", textContent: name }),
-    el("p", { className: "percent", ariaHidden: "true" }, number, el("small", { textContent: "%" })), heading, bar, el("p", { className: "advice", textContent: advice }));
+    el("p", { className: "percent", ariaHidden: "true" }, number, el("small", { textContent: "%" })), heading, bar, legend(Object.keys(counts), inWords(counts)), el("p", { className: "advice", textContent: advice }));
 }
 
 function result() {
