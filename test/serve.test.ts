@@ -141,6 +141,31 @@ test("only the served page can write, and only a choice the quiz offers", async 
   expect(read(state).questions[0].chosen).toBe("right");
 });
 
+test("我不知道 is an answer that counts as not known, and it stands like any other", async () => {
+  const state = stateDir();
+  const url = await serve(collection, quiz, state, 500);
+
+  expect((await post(url, { index: 1, option: null })).status).toBe(204);
+  expect(read(state)).toMatchObject({ finishedAt: null, questions: [{ chosen: null, correct: null }, { chosen: null, correct: false }] });
+  expect((await post(url, { index: 1, option: null })).status).toBe(204);
+  expect((await post(url, { index: 1, option: "right" })).status).toBe(409);
+
+  expect((await post(url, { index: 0, option: "right" })).status).toBe(204);
+  const record = read(state);
+  expect(record.finishedAt).not.toBeNull();
+  expect(record.questions).toMatchObject([{ chosen: "right", correct: true }, { chosen: null, correct: false }]);
+});
+
+test("a chosen option is not replaced by 我不知道, and a quiz of skips still finishes", async () => {
+  const state = stateDir();
+  const url = await serve(collection, quiz, state, 500);
+  expect((await post(url, { index: 0, option: "wrong" })).status).toBe(204);
+  expect((await post(url, { index: 0, option: null })).status).toBe(409);
+  expect((await post(url, { index: 1, option: null })).status).toBe(204);
+  expect(read(state).finishedAt).not.toBeNull();
+  await expect(fetch(url)).rejects.toThrow();
+});
+
 test("a failed save is reported to the page, and the next one can still succeed", async () => {
   const state = stateDir();
   const url = await serve(collection, quiz, state, 500);
