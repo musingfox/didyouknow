@@ -17,12 +17,12 @@ const CONFIG_PATH = join(dirname(PROMPT_PATH), "config.json");
 // Bun prints console.error in red on a terminal, which makes ordinary messages look like errors.
 const say = (message: string) => void process.stderr.write(`${message}\n`);
 
-const USAGE = `Usage: dyk [repo] [--agent codex|claude] [--model <model>] [--since 7d]
+const USAGE = `Usage: dyk [repo] [--agent <agent>] [--model <model>] [--since 7d]
 
 Has an agent write a quiz about the repository's recent commits, then serves it and opens it in your browser.
 
---agent  who writes the quiz this run: codex (Codex) or claude (Claude Code). Without it, dyk uses your
-         default agent. The first run in a terminal with both installed asks for it and saves it in
+--agent  who writes the quiz this run: codex or claude. Without it, dyk uses
+         your default agent. The first run in a terminal with several installed asks for it and saves it in
          ${CONFIG_PATH}; delete that file to be asked again.
 --model  the model that agent uses, passed to it unchanged. It does not choose the agent. Without it, the
          agent uses your default model.
@@ -39,13 +39,26 @@ const SCHEMA = strict({
   questions: { ...nonEmpty, items: strict({ question: string, answer: string, distractors: { ...nonEmpty, items: string }, explanation: string, commits }) },
 });
 
+interface Run {
+  repo: string;
+  work: string;
+  model: string[];
+}
+
 interface Agent {
   name: string;
-  args(run: { repo: string; work: string; model: string[] }): string[];
+  args(run: Run): string[];
+  env?(run: Run): Record<string, string>;
+  /** Where it runs, when that is not the top of the repository. */
+  cwd?(run: Run): string;
+  /** What it reads on stdin, when that is not the prompt as it is. */
+  input?(prompt: string): string;
   /** The quiz as JSON text, after a run that exited 0. */
   answer(run: { stdout: string; work: string }): string;
   /** What the agent itself reported as the reason it failed. */
   error(stdout: string): string | undefined;
+  /** Whether a run that exited 0 failed all the same. */
+  failed?(stdout: string): boolean;
 }
 
 // The keys are the commands on PATH.
@@ -97,14 +110,11 @@ const AGENTS: Record<string, Agent> = {
       ...claudeDefaultModel(),
     ],
     answer({ stdout }) {
-      const result = claudeResult(stdout);
+      const result = lastResult(stdout);
       if (result?.structured_output === undefined) throw new Error(result?.result || "the answer has no structured_output");
       return JSON.stringify(result.structured_output);
     },
-    error(stdout) {
-      const result = claudeResult(stdout);
-      return result?.result || result?.errors?.join("; ") || result?.subtype;
-    },
+    error: resultError,
   },
 };
 
@@ -129,11 +139,16 @@ function jsonLines(text: string) {
   });
 }
 
-const claudeResult = (stdout: string) => jsonLines(stdout).findLast((line) => line.type === "result");
+const lastResult = (stdout: string) => jsonLines(stdout).findLast((line) => line.type === "result");
+
+function resultError(stdout: string): string | undefined {
+  const result = lastResult(stdout);
+  return result?.result || result?.errors?.join("; ") || result?.subtype;
+}
 
 async function chooseAgent(requested: string | undefined) {
   const supported = Object.keys(AGENTS);
-  const names = supported.map((command) => `${AGENTS[command]!.name} (${command})`).join(" and ");
+  const names = supported.map((command) => `${AGENTS[command]!.name} (${command})`).join(", ");
   const chosen = (command: string) => ({ command, agent: AGENTS[command]! });
   if (requested !== undefined) {
     if (!supported.includes(requested)) throw new Error(`Unsupported agent "${requested}". Supported: ${supported.join(", ")}`);
@@ -152,7 +167,7 @@ async function chooseAgent(requested: string | undefined) {
     say(`The default agent in ${CONFIG_PATH}, ${JSON.stringify(saved)}, is not ${known ? "installed" : "supported"}.`);
   }
   const [only, ...others] = installed;
-  if (only === undefined) throw new Error(`No supported agent is installed. dyk works with ${names}.`);
+  if (only === undefined) throw new Error(`No supported agent is installed. Supported: ${names}.`);
   if (others.length === 0) {
     say(`Using ${AGENTS[only]!.name}.`);
     return chosen(only);
@@ -253,13 +268,14 @@ async function writeQuiz({ command, agent }: Awaited<ReturnType<typeof chooseAge
     const repo = writeChanges(collection, changes);
     const guide = await instructions(repo, commitsPath, changes);
     const own = await ownSection();
-    const args = () => agent.args({ repo: collection.repo, work, model: model === undefined ? [] : ["--model", model] });
+    const run: Run = { repo, work, model: model === undefined ? [] : ["--model", model] };
+    const cwd = agent.cwd?.(run) ?? repo;
 
     const started = Date.now();
     let refusal = "";
-    for (let run = 1; ; run++) {
+    for (let attempt = 1; ; attempt++) {
       // The shared text claims everything after it, so it stays last.
-      const stdout = await runAgent(command, agent, args(), repo, guide + refusal + own + shared, started, (kill) => (stop = kill), () => interrupted);
+      const stdout = await runAgent(command, agent, run, cwd, guide + refusal + own + shared, started, (kill) => (stop = kill), () => interrupted);
       if (interrupted) break;
       let answer = "";
       try {
@@ -269,7 +285,7 @@ async function writeQuiz({ command, agent }: Awaited<ReturnType<typeof chooseAge
         return quiz;
       } catch (error) {
         const { message } = error as Error;
-        if (run === RUNS) throw new Error(`${agent.name} wrote no usable quiz in ${RUNS} runs. Last error: ${message}`);
+        if (attempt === RUNS) throw new Error(`${agent.name} wrote no usable quiz in ${RUNS} runs. Last error: ${message}`);
         say(`The quiz was refused, so ${agent.name} tries again: ${message}`);
         refusal = `
 ## Your previous answer was refused
@@ -333,9 +349,9 @@ the person uses, unless the person's own instructions ask for another language.
 }
 
 /** Runs the agent once and returns its stdout. Its own group, so that stopping it also stops what it started. */
-async function runAgent(command: string, agent: Agent, args: string[], cwd: string, prompt: string, started: number, onStart: (kill: () => void) => void, interrupted: () => NodeJS.Signals | undefined) {
+async function runAgent(command: string, agent: Agent, run: Run, cwd: string, prompt: string, started: number, onStart: (kill: () => void) => void, interrupted: () => NodeJS.Signals | undefined) {
   if (interrupted()) return "";
-  const child = spawn(command, args, { cwd, detached: true, stdio: ["pipe", "pipe", "pipe"] });
+  const child = spawn(command, agent.args(run), { cwd, env: { ...process.env, ...agent.env?.(run) }, detached: true, stdio: ["pipe", "pipe", "pipe"] });
   const signalGroup = (signal: NodeJS.Signals) => {
     try {
       if (child.pid !== undefined) process.kill(-child.pid, signal);
@@ -355,7 +371,7 @@ async function runAgent(command: string, agent: Agent, args: string[], cwd: stri
   child.stdout.setEncoding("utf8").on("data", (chunk) => (output += chunk));
   child.stderr.setEncoding("utf8").on("data", (chunk) => (errors += chunk));
   child.stdin.on("error", () => {});
-  child.stdin.end(prompt);
+  child.stdin.end(agent.input?.(prompt) ?? prompt);
 
   const elapsed = () => `${Math.round((Date.now() - started) / 1000)}s`;
   const live = process.stderr.isTTY;
@@ -370,7 +386,7 @@ async function runAgent(command: string, agent: Agent, args: string[], cwd: stri
       child.on("exit", () => signalGroup("SIGKILL"));
       child.on("close", (code, signal) => resolve(code ?? signal!));
     });
-    if (status !== 0 && !interrupted()) {
+    if ((status !== 0 || agent.failed?.(output)) && !interrupted()) {
       throw new Error(`${agent.name} failed (${status}): ${agent.error(output) ?? (errors.trim() || "it gave no error message")}`);
     }
   } finally {

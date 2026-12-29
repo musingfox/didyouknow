@@ -14,7 +14,8 @@ afterAll(() => rmSync(work, { recursive: true, force: true }));
 
 const AGENTS = { codex: "Codex", claude: "Claude Code" } as const;
 type Agent = keyof typeof AGENTS;
-const BOTH = Object.keys(AGENTS) as Agent[];
+const ALL = Object.keys(AGENTS) as Agent[];
+const BOTH: Agent[] = ["codex", "claude"];
 
 // Each run takes the next line of plan.json: what to answer, or how to misbehave.
 const FAKE_AGENT = `#!${process.execPath}
@@ -31,18 +32,24 @@ const value = (flag) => args[args.indexOf(flag) + 1];
 const commits = stdin.match(/Read (.*commits\\.json):/)[1];
 const collection = JSON.parse(readFileSync(commits));
 const changes = Object.fromEntries(collection.commits.map(({ sha }) => [sha, readFileSync(join(dirname(commits), "changes", sha + ".diff"), "utf8")]));
-const schema = JSON.parse(agent === "codex" ? readFileSync(value("--output-schema")) : value("--json-schema"));
-writeFileSync(dir + "/run-" + run + ".json", JSON.stringify({ args, stdin, commits: collection, changes, schema, work: dirname(commits), cwd: process.cwd() }));
-const result = (fields) => console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, ...fields }));
+const schema = args.includes("--output-schema") ? JSON.parse(readFileSync(value("--output-schema"))) : args.includes("--json-schema") ? JSON.parse(value("--json-schema")) : undefined;
+writeFileSync(dir + "/run-" + run + ".json", JSON.stringify({ args, stdin, commits: collection, changes, schema, env: process.env, work: dirname(commits), cwd: process.cwd() }));
+const print = (...lines) => lines.forEach((line) => console.log(JSON.stringify(line)));
+const agents = {
+  codex: {
+    fail: (message) => print({ type: "error", message }),
+    answer: (answer) => writeFileSync(value("--output-last-message"), answer),
+  },
+  claude: {
+    fail: (result) => print("log noise", { type: "result", is_error: true, result }),
+    answer: (result, structured_output) => print({ type: "result", is_error: false, ...(structured_output ? { structured_output } : { result }) }),
+  },
+};
 const step = JSON.parse(readFileSync(dir + "/plan.json"))[run];
 if (step.fail) {
   console.error("log noise");
-  if (agent === "codex") console.log(JSON.stringify({ type: "error", message: step.fail }));
-  else {
-    console.log("log noise");
-    result({ is_error: true, result: step.fail });
-  }
-  process.exit(1);
+  agents[agent].fail(step.fail);
+  process.exit(step.status ?? 1);
 }
 if (step.hang) {
   const child = spawn("sleep", ["60"], { stdio: "inherit" });
@@ -50,14 +57,11 @@ if (step.hang) {
   await new Promise(() => {});
 }
 const answer = step.answer.replaceAll("SHA", collection.head);
-if (agent === "codex") writeFileSync(value("--output-last-message"), answer);
-else {
-  let structured;
-  try {
-    structured = JSON.parse(answer);
-  } catch {}
-  result(structured === undefined ? { result: answer } : { structured_output: structured });
-}
+let structured;
+try {
+  structured = JSON.parse(answer);
+} catch {}
+agents[agent].answer(answer, structured);
 `;
 
 const good = JSON.stringify({
@@ -156,7 +160,7 @@ async function until(done: () => boolean) {
   expect(done()).toBe(true);
 }
 
-for (const agent of BOTH) {
+for (const agent of ALL) {
   const name = AGENTS[agent];
 
   test(`${name} gets the rules, the range and the changes, its quiz is served and opened, and nothing of it is printed`, async () => {
@@ -177,7 +181,7 @@ for (const agent of BOTH) {
     const [call] = f.calls();
     const value = (flag: string) => call.args[call.args.indexOf(flag) + 1];
     expect(value("--model")).toBe("some-model");
-    expect(call.args.join(" ")).not.toMatch(/bypass|danger|workspace-write|approve-for-me|acceptEdits|--trust|allowed-?tools/i);
+    expect(call.args.join(" ")).not.toMatch(/bypass|danger|workspace-write|approve-for-me|accept-?edits|--trust|yolo|(?<!dis)allowed-?tools/i);
     if (agent === "codex") {
       expect(call.args[0]).toBe("exec");
       expect(call.args.at(-1)).toBe("-");
@@ -185,15 +189,16 @@ for (const agent of BOTH) {
       expect(value("-c")).toBe('approval_policy="never"');
       expect(call.args).toContain("--ephemeral");
       expect(call.args).toContain("--ignore-rules");
-    } else {
+    }
+    if (agent === "claude") {
       for (const flag of ["-p", "--restricted", "--safe-mode", "--strict-mcp-config", "--no-session-persistence"]) expect(call.args).toContain(flag);
       expect(value("--tools")).toBe("Read,Grep,Glob");
       expect(value("--permission-mode")).toBe("dontAsk");
       expect(value("--output-format")).toBe("json");
       expect(call.args.filter((a: string) => a === "--add-dir")).toHaveLength(1);
       expect(value("--add-dir")).toBe(call.work);
-      expect(call.cwd).toBe(realpathSync(f.repo));
     }
+    expect(call.cwd).toBe(realpathSync(f.repo));
     expect(call.commits.commits.map((c: { subject: string }) => c.subject)).toEqual(["second", "first"]);
     const second = call.changes[call.commits.head];
     expect(second).toContain("second");
@@ -251,6 +256,16 @@ for (const agent of BOTH) {
     expect(f.calls()).toHaveLength(1);
     expect(readdirSync(f.tmp)).toEqual([]);
   });
+
+  if (!BOTH.includes(agent)) {
+    test(`when ${name} fails but exits 0, that is a failure too`, async () => {
+      const f = fixture([{ fail: "The model is not supported", status: 0 }], [agent]);
+      const run = start(f);
+      expect(await run.exited).toBe(1);
+      expect(run.out.stderr).toEndWith(`${name} failed (0): The model is not supported\n`);
+      expect(f.calls()).toHaveLength(1);
+    });
+  }
 
   test(`Ctrl-C stops ${name} and what it started, and leaves no file`, async () => {
     const f = fixture([{ hang: true }], [agent]);
@@ -390,12 +405,12 @@ test("a saved agent that is not installed is passed over, and the file is left a
 
 test("a saved agent that is not supported is asked about again, or listed without a terminal", async () => {
   const f = fixture(undefined, BOTH);
-  saveConfig(f, '{"agent":"grok"}');
+  saveConfig(f, '{"agent":"aider"}');
   const piped = start(f);
   expect(await piped.exited).toBe(1);
-  expect(piped.out.stderr).toContain('"grok", is not supported');
+  expect(piped.out.stderr).toContain('"aider", is not supported');
   expect(piped.out.stderr).toContain("--agent claude");
-  expect(readFileSync(configPath(f), "utf8")).toBe('{"agent":"grok"}');
+  expect(readFileSync(configPath(f), "utf8")).toBe('{"agent":"aider"}');
 
   const run = onTerminal(f);
   await run.shows(QUESTION);
@@ -425,9 +440,9 @@ test("a config.json that cannot be read or parsed is an error that names it", as
 
 test("an unsupported agent, a missing one and none at all are errors", async () => {
   const f = fixture();
-  const other = start(f, ["--agent", "grok"]);
+  const other = start(f, ["--agent", "aider"]);
   expect(await other.exited).toBe(1);
-  expect(other.out.stderr).toContain("Supported: codex, claude");
+  expect(other.out.stderr).toContain(`Supported: ${ALL.join(", ")}`);
 
   const missing = start(f, ["--agent", "claude"]);
   expect(await missing.exited).toBe(1);
@@ -436,11 +451,11 @@ test("an unsupported agent, a missing one and none at all are errors", async () 
   rmSync(join(f.bin, "codex"));
   const none = start(f);
   expect(await none.exited).toBe(1);
-  expect(none.out.stderr).toContain("Codex (codex) and Claude Code (claude)");
+  expect(none.out.stderr).toContain("Codex (codex), Claude Code (claude)");
   expect(f.calls()).toEqual([]);
 });
 
-for (const agent of BOTH) {
+for (const agent of ALL) {
   const name = AGENTS[agent];
 
   test(`without a terminal ${name} gets no unapproved shared prompt, and gets an approved one`, async () => {
