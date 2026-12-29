@@ -52,13 +52,14 @@ export async function serve(collection: Collection, input: unknown, stateDir: st
     const index: unknown = body?.index;
     const option: unknown = body?.option;
     const q = typeof index === "number" ? questions[index] : undefined;
-    if (!q || typeof option !== "string" || ![q.answer, ...q.distractors].includes(option)) return new Response("Invalid answer", { status: 400 });
+    // null is 我不知道.
+    if (!q || (option !== null && (typeof option !== "string" || ![q.answer, ...q.distractors].includes(option)))) return new Response("Invalid answer", { status: 400 });
     const entry = record.questions[index as number]!;
     // A reloaded page asks again after it has shown the answers, so the first choice stands.
-    if (entry.chosen !== null && entry.chosen !== option) return new Response("Already answered", { status: 409 });
-    entry.chosen = option;
+    if (entry.correct !== null && entry.chosen !== option) return new Response("Already answered", { status: 409 });
+    entry.chosen = option as string | null;
     entry.correct = option === q.answer;
-    if (record.questions.every((e) => e.chosen !== null)) record.finishedAt ??= new Date().toISOString();
+    if (record.questions.every((e) => e.correct !== null)) record.finishedAt ??= new Date().toISOString();
     try {
       save();
     } catch (error) {
