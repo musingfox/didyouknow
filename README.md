@@ -32,7 +32,10 @@ The agent serves the page on your own machine with `didyouknow serve`, and your 
 `~/.local/state/didyouknow/<root commit>/` (under `$XDG_STATE_HOME` if set), one JSON file per quiz. When
 it cannot serve, you get a single offline HTML file instead, and nothing is recorded.
 
-Standing wishes about the questions go in `~/.config/didyouknow/prompt.md`, as plain text.
+Standing wishes about the questions go in `~/.config/didyouknow/prompt.md`, as plain text. A team can share
+its own in `.didyouknow/prompt.md` at the top of the repository. Your agent shows you that text and asks before
+it uses it, and asks again when the text changes; your own file wins where the two differ. The approval guards
+against changes you have not seen, not against an agent that ignores its instructions.
 
 The agent sends the commits and diffs it reads to its own model provider. The correct answers are only as
 reliable as that agent; every question cites its commits so you can check.
