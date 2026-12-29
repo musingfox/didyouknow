@@ -21,7 +21,7 @@ const USAGE = `Usage: dyk [repo] [--agent <agent>] [--model <model>] [--since 7d
 
 Has an agent write a quiz about the repository's recent commits, then serves it and opens it in your browser.
 
---agent  who writes the quiz this run: codex, claude or grok. Without it, dyk uses
+--agent  who writes the quiz this run: codex, claude, grok or pi. Without it, dyk uses
          your default agent. The first run in a terminal with several installed asks for it and saves it in
          ${CONFIG_PATH}; delete that file to be asked again.
 --model  the model that agent uses, passed to it unchanged. It does not choose the agent. Without it, the
@@ -141,6 +141,25 @@ const AGENTS: Record<string, Agent> = {
     error: resultError,
     failed: (stdout) => lastResult(stdout)?.is_error === true,
   },
+  pi: {
+    name: "pi",
+    args: ({ model }) => [
+      "-p",
+      ...model,
+      "--mode", "json",
+      "--no-session",
+      "--tools", "read,grep,find,ls",
+      "--no-extensions",
+      "--no-mcp",
+      "--no-skills",
+      "--no-prompt-templates",
+      "--no-context-files",
+      "--no-approve",
+    ],
+    answer: ({ stdout }) => textOf(lastMessage(stdout)?.content),
+    error: (stdout) => lastMessage(stdout)?.errorMessage,
+    failed: (stdout) => lastMessage(stdout)?.stopReason === "error",
+  },
 };
 
 /** --restricted ignores the person's settings, so only their default model is handed over. */
@@ -171,6 +190,12 @@ function resultError(stdout: string): string | undefined {
   const result = lastResult(stdout);
   return result?.result || result?.errors?.join("; ") || result?.subtype;
 }
+
+/** The last assistant message of pi. */
+const lastMessage = (stdout: string) =>
+  jsonLines(stdout).findLast((event) => event.type === "message_end" && event.message?.role === "assistant")?.message;
+
+const textOf = (content: { type: string; text?: string }[] = []) => content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("");
 
 async function chooseAgent(requested: string | undefined) {
   const supported = Object.keys(AGENTS);

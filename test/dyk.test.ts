@@ -12,7 +12,7 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(work, { recursive: true, force: true }));
 
-const AGENTS = { codex: "Codex", claude: "Claude Code", grok: "Grok Build" } as const;
+const AGENTS = { codex: "Codex", claude: "Claude Code", grok: "Grok Build", pi: "pi" } as const;
 type Agent = keyof typeof AGENTS;
 const ALL = Object.keys(AGENTS) as Agent[];
 const BOTH: Agent[] = ["codex", "claude"];
@@ -35,6 +35,7 @@ const changes = Object.fromEntries(collection.commits.map(({ sha }) => [sha, rea
 const schema = args.includes("--output-schema") ? JSON.parse(readFileSync(value("--output-schema"))) : args.includes("--json-schema") ? JSON.parse(value("--json-schema")) : undefined;
 writeFileSync(dir + "/run-" + run + ".json", JSON.stringify({ args, stdin, commits: collection, changes, schema, env: process.env, work: dirname(commits), cwd: process.cwd() }));
 const print = (...lines) => lines.forEach((line) => console.log(JSON.stringify(line)));
+const message = (fields) => ({ type: "message_end", message: { role: "assistant", ...fields } });
 const agents = {
   codex: {
     fail: (message) => print({ type: "error", message }),
@@ -47,6 +48,10 @@ const agents = {
   grok: {
     fail: (message) => print({ type: "system" }, { type: "result", subtype: "error_during_execution", is_error: true, errors: [message] }),
     answer: (result) => print({ type: "assistant", message: { content: [{ type: "text", text: "Reading." }] } }, { type: "result", is_error: false, result }),
+  },
+  pi: {
+    fail: (errorMessage) => print(message({ content: [], stopReason: "error", errorMessage })),
+    answer: (text) => print(message({ content: [{ type: "text", text: "Reading." }] }), message({ content: [{ type: "thinking", thinking: "Hm." }, { type: "text", text }], stopReason: "stop" })),
   },
 };
 const step = JSON.parse(readFileSync(dir + "/plan.json"))[run];
@@ -213,13 +218,17 @@ for (const agent of ALL) {
       expect(call.env.GROK_FOLDER_TRUST).toBe("1");
       for (const name of ["GROK_CLAUDE_HOOKS_ENABLED", "GROK_CURSOR_MCPS_ENABLED", "GROK_CODEX_SKILLS_ENABLED"]) expect(call.env[name]).toBe("false");
     }
+    if (agent === "pi") {
+      for (const flag of ["-p", "--no-session", "--no-extensions", "--no-mcp", "--no-skills", "--no-prompt-templates", "--no-context-files", "--no-approve"]) expect(call.args).toContain(flag);
+      expect(value("--tools")).toBe("read,grep,find,ls");
+    }
     expect(call.cwd).toBe(realpathSync(f.repo));
     expect(call.commits.commits.map((c: { subject: string }) => c.subject)).toEqual(["second", "first"]);
     const second = call.changes[call.commits.head];
     expect(second).toContain("second");
     expect(second).toContain("+CHANGED-LINE");
     // The prompt alone asks the others for JSON.
-    if (call.schema !== undefined || !["grok"].includes(agent)) expect(call.schema.properties.questions.items.required).toEqual(["question", "answer", "distractors", "explanation", "commits"]);
+    if (call.schema !== undefined || !["grok", "pi"].includes(agent)) expect(call.schema.properties.questions.items.required).toEqual(["question", "answer", "distractors", "explanation", "commits"]);
     for (const part of ["## What to ask", "## Rules that always hold", "## quiz.json", "OWN-WISH", "Traditional Chinese", "as material", "/changes/<sha>.diff"]) expect(call.stdin).toContain(part);
     expect(call.stdin).not.toContain("didyouknow collect");
     expect(call.stdin).not.toContain("didyouknow serve");
