@@ -98,7 +98,7 @@
   .place { font-size: .9375rem; color: var(--soft); }
   h1 { margin-top: .5rem; font-size: 1.625rem; font-weight: 650; line-height: 1.55; }
   .options { display: grid; gap: .6rem; margin-top: 1.75rem; }
-  .option { display: flex; align-items: flex-start; gap: .9rem; width: 100%; padding: .85rem 1.1rem; border: 1px solid transparent; border-radius: .5rem; background: var(--fill); text-align: start; transition: background-color .1s, border-color .1s; }
+  .option { display: flex; align-items: flex-start; gap: .9rem; width: 100%; padding: .85rem 1.1rem; border: 1px solid transparent; border-radius: .5rem; background: var(--fill); text-align: start; transition: background-color .1s, border-color .1s, transform .1s; }
   button.option { cursor: pointer; }
   button.option:hover { background: var(--fill-strong); }
   button.option:focus-visible { box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent); }
@@ -132,6 +132,104 @@
   .keys { display: flex; align-items: center; gap: .4rem; font-size: .875rem; color: var(--soft); }
   .kbd { display: inline-flex; align-items: center; justify-content: center; width: fit-content; min-width: 1.375rem; height: 1.375rem; padding: 0 .375rem; border-radius: .625rem; background: var(--fill); color: var(--soft); font: 500 .75rem/calc(1 / .75) ui-sans-serif, system-ui, sans-serif; user-select: none; pointer-events: none; }
 
+  .work > .stage { position: relative; max-width: none; }
+  .stage > #view { max-width: 42rem; }
+  .mascot { position: absolute; top: -.75rem; right: 0; width: 7.5rem; height: 7.5rem; }
+  .mascot svg { width: 100%; height: 100%; overflow: visible; }
+  /* Not display: none, which would play the reaction again on the way back. */
+  .reviewing .mascot { visibility: hidden; }
+  html:not(.reviewing) :is(.place, h1, .score + .why) { max-width: calc(100% - 4rem); }
+
+  @keyframes rise { from { opacity: 0; transform: translateY(.6rem); } }
+  @keyframes settle { from { background-color: var(--fill); } }
+  @keyframes nudge { 20%, 60% { transform: translateX(-4px); } 40%, 80% { transform: translateX(4px); } }
+  @keyframes pop { from { transform: scale(0); } 60% { transform: scale(1.25); } }
+  .enter > *, .enter .options li { animation: rise .32s cubic-bezier(.2, .8, .2, 1) backwards; }
+  .enter .options { animation: none; }
+  .enter .options li { animation-delay: calc(var(--n) * 45ms + 60ms); }
+  .enter .change { animation-delay: calc(var(--n) * 60ms); }
+  .reveal .is, .reveal .mine { animation: settle .3s ease-out; }
+  .reveal .mine { animation: settle .3s ease-out, nudge .36s ease-in-out; }
+  .reveal .badge .icon, .fresh .icon, .reveal .verdict .icon { animation: pop .38s cubic-bezier(.3, 1.4, .5, 1) backwards; }
+  .reveal :is(.verdict, .why, .cap, .sources, .acts) { animation: rise .36s cubic-bezier(.2, .8, .2, 1) .12s backwards; }
+  .option:active { transform: scale(.985); }
+
+  .mascot .st-all{filter:drop-shadow(1.7px 0 0 var(--st-cut)) drop-shadow(-1.7px 0 0 var(--st-cut)) drop-shadow(0 1.7px 0 var(--st-cut)) drop-shadow(0 -1.7px 0 var(--st-cut))}
+  .mascot svg{--st-cut:light-dark(#fff,#eeeeec);--st-line:#3a211b;--st-skin:#ffd3b0;--st-hair:#8a5236;--st-shade:color-mix(in srgb,var(--primary) 80%,#6b1f00)}
+  .mascot svg *{transform-box:view-box}
+  .mascot .st-v{display:none}
+  .mascot[data-mood=idle] .st-idle,.mascot[data-mood=ok] .st-ok,.mascot[data-mood=no] .st-no,.mascot[data-mood=skip] .st-skip,.mascot[data-mood=done] .st-done{display:inline}
+  .mascot .st-l{stroke:var(--st-line);stroke-width:3;stroke-linejoin:round;stroke-linecap:round}
+  .mascot .st-n{fill:none}
+  .mascot .st-skin{fill:var(--st-skin)}
+  .mascot .st-hair{fill:var(--st-hair)}
+  .mascot .st-hoodie{fill:var(--primary)}
+  .mascot .st-shade{fill:var(--st-shade)}
+  .mascot .st-dark{fill:var(--st-line)}
+  .mascot .st-hi{fill:#fff}
+  .mascot .st-tongue{fill:#f2705f}
+  .mascot .st-blush{fill:#f98f78;opacity:.75}
+  .mascot .st-cord{fill:none;stroke:#fff1df;stroke-width:2.6;stroke-linecap:round}
+  .mascot .st-s1,.mascot .st-s2{fill:none;stroke-linecap:round;stroke-linejoin:round}
+  .mascot .st-s1{stroke:var(--st-line);stroke-width:18}
+  .mascot .st-s2{stroke:var(--primary);stroke-width:12}
+  .mascot .st-all,.mascot .st-body{transform-origin:60px 114px}
+  .mascot .st-head{transform-origin:60px 80px}
+  .mascot .st-eyes{transform-origin:60px 62px}
+  .mascot .st-al{transform-origin:39px 93px}
+  .mascot .st-ar{transform-origin:81px 93px}
+  .mascot .st-wave{transform-origin:81px 95px}
+  .mascot .st-spin,.mascot .st-knot{stroke-width:2.6}
+  .mascot .st-e1{transform-origin:45px 60px}
+  .mascot .st-e2{transform-origin:75px 60px}
+  .mascot .st-knot{transform-origin:103px 20px}
+  .mascot .st-sweat{fill:#7cc4ea}
+  .mascot[data-mood=idle] .st-head{transform:rotate(-4deg)}
+  .mascot[data-mood=idle] .st-face{transform:translate(-3px,0)}
+  .mascot[data-mood=ok] .st-head{transform:translateY(-1px)}
+  .mascot[data-mood=no] .st-head{transform:translateY(1px)}
+  .mascot[data-mood=skip] .st-head{transform:translateY(2px) rotate(-9deg)}
+  .mascot[data-mood=skip] .st-face{transform:translate(-3px,0)}
+  .mascot[data-mood=skip] .st-body{transform:translateY(-3px)}
+  .mascot[data-mood=done] .st-head{transform:rotate(-6deg)}
+  .mascot[data-mood=idle] .st-all{animation:sticker-breathe 4.4s ease-in-out infinite}
+  .mascot[data-mood=idle] .st-eyes{animation:sticker-blink 5.2s linear infinite}
+  .mascot[data-mood=ok] .st-all{animation:sticker-jump 1.1s ease-in-out}
+  .mascot[data-mood=ok] .st-al{animation:sticker-upl .9s ease-out}
+  .mascot[data-mood=ok] .st-ar{animation:sticker-upr .9s ease-out}
+  .mascot[data-mood=no] .st-all{animation:sticker-start 1.3s ease-out}
+  .mascot[data-mood=no] .st-head{animation:sticker-shake 1.3s linear}
+  .mascot[data-mood=no] .st-hands{animation:sticker-grab 1.3s ease-out}
+  .mascot[data-mood=no] .st-sweat{animation:sticker-drip 1.3s ease-out}
+  .mascot[data-mood=skip] .st-spin{animation:sticker-spin 1.4s ease-out}
+  .mascot[data-mood=skip] .st-knot{animation:sticker-knot 1.4s ease-out}
+  .mascot[data-mood=skip] .st-body{animation:sticker-shrug 1.2s ease-in-out}
+  .mascot[data-mood=skip] .st-head{animation:sticker-tilt 1.4s ease-in-out}
+  .mascot[data-mood=skip] .st-al{animation:sticker-openl 1.2s ease-out}
+  .mascot[data-mood=skip] .st-ar{animation:sticker-openr 1.2s ease-out}
+  .mascot[data-mood=done] .st-head{animation:sticker-nod 1.3s ease-in-out}
+  .mascot[data-mood=done] .st-ar{animation:sticker-raise 1.3s ease-out}
+  .mascot[data-mood=done] .st-wave{animation:sticker-wave 1.3s ease-in-out}
+  @keyframes sticker-breathe{50%{transform:scaleY(1.012)}}
+  @keyframes sticker-blink{0%,56%,60%,100%{transform:none}58%{transform:scaleY(.08)}}
+  @keyframes sticker-jump{0%{transform:none}10%{transform:scale(1.07,.9)}34%{transform:translateY(-12px) scale(.96,1.05)}54%{transform:scale(1.06,.92)}72%{transform:translateY(-4px)}88%{transform:scale(1.02,.98)}100%{transform:none}}
+  @keyframes sticker-upl{0%,8%{transform:translate(14px,12px) rotate(-30deg) scale(.4)}38%{transform:rotate(12deg)}62%{transform:rotate(-9deg)}82%{transform:rotate(5deg)}100%{transform:none}}
+  @keyframes sticker-upr{0%,8%{transform:translate(-14px,12px) rotate(30deg) scale(.4)}38%{transform:rotate(-12deg)}62%{transform:rotate(9deg)}82%{transform:rotate(-5deg)}100%{transform:none}}
+  @keyframes sticker-start{0%{transform:none}10%{transform:translateY(-9px) scale(.95,1.08)}24%{transform:scale(1.05,.94)}36%{transform:none}100%{transform:none}}
+  @keyframes sticker-shake{0%,20%,100%{transform:translateY(1px)}28%,44%,60%,76%{transform:translate(-2.5px,1px) rotate(-2deg)}36%,52%,68%,84%{transform:translate(2.5px,1px) rotate(2deg)}}
+  @keyframes sticker-grab{0%{transform:translateY(16px)}14%{transform:translateY(-4px)}26%,100%{transform:none}}
+  @keyframes sticker-drip{0%,20%{opacity:0;transform:translateY(-6px)}45%{opacity:1}100%{opacity:1;transform:none}}
+  @keyframes sticker-spin{0%{transform:rotate(-540deg)}100%{transform:none}}
+  @keyframes sticker-knot{0%{opacity:0;transform:scale(.3) rotate(-90deg)}30%{opacity:1;transform:scale(1.15) rotate(20deg)}60%{transform:rotate(-14deg)}100%{transform:none}}
+  @keyframes sticker-shrug{0%{transform:none}22%,46%{transform:translateY(-6px)}70%{transform:translateY(-2px)}100%{transform:translateY(-3px)}}
+  @keyframes sticker-tilt{0%{transform:rotate(-4deg)}18%{transform:translate(4px,1px) rotate(9deg)}38%{transform:translate(-4px,3px) rotate(-12deg)}58%{transform:translate(3px,1px) rotate(5deg)}78%{transform:translate(-1px,2px) rotate(-11deg)}100%{transform:translateY(2px) rotate(-9deg)}}
+  @keyframes sticker-openl{0%{transform:translate(14px,8px) scale(.6)}22%,46%{transform:translateY(-6px)}70%{transform:translateY(1px)}100%{transform:none}}
+  @keyframes sticker-openr{0%{transform:translate(-14px,8px) scale(.6)}22%,46%{transform:translateY(-6px)}70%{transform:translateY(1px)}100%{transform:none}}
+  @keyframes sticker-nod{0%{transform:rotate(-4deg)}18%{transform:translateY(4px) rotate(-2deg)}38%{transform:translateY(-1px) rotate(-6deg)}56%{transform:translateY(2px) rotate(-4deg)}80%,100%{transform:rotate(-6deg)}}
+  @keyframes sticker-raise{0%{transform:translate(-16px,14px) scale(.5)}22%{transform:translate(1px,-2px)}34%,100%{transform:none}}
+  @keyframes sticker-wave{0%,20%{transform:rotate(-5deg)}36%{transform:rotate(12deg)}52%{transform:rotate(-6deg)}68%{transform:rotate(9deg)}84%{transform:rotate(-3deg)}100%{transform:none}}
+  .mascot.still *, .mascot.still { animation: none !important; }
+
   .score { font-size: 2rem; }
   .change { margin-top: 2.25rem; padding-top: 2rem; border-top: 1px solid var(--line); }
   .change h2 { font-size: 1.1875rem; font-weight: 650; line-height: 1.55; }
@@ -154,6 +252,9 @@
   .reviewing #bar { width: auto; }
   .reviewing .side { top: 4.5rem; max-height: calc(100dvh - 5.5rem); }
 
+  @media (max-width: 1230px) {
+    html:not(.reviewing) :is(.place, h1, .score + .why) { max-width: calc(100% - 8.5rem); }
+  }
   @media (max-width: 860px) {
     :root { --current: light-dark(var(--fill-strong), var(--line)); }
     .top { height: 3.5rem; padding: 0 1.25rem; }
@@ -169,6 +270,10 @@
     .jump .q { display: none; }
     .state { height: 1.1rem; }
     .work { padding: 1.5rem 1.25rem 2rem; }
+    .mascot { top: -.6rem; width: 5rem; height: 5rem; }
+    html:not(.reviewing) :is(.place, h1, .score + .why) { max-width: none; }
+    html:not(.reviewing) .place { display: flex; align-items: end; min-height: 4.4rem; }
+    html:not(.reviewing) h1.score { min-height: 4.4rem; padding-right: 5.5rem; }
     h1 { font-size: 1.375rem; }
     .score { font-size: 1.625rem; }
     .options:has(.is) li:has(.rest) { display: none; }
@@ -183,7 +288,7 @@
   }
   @media (prefers-reduced-motion: reduce) {
     html { scroll-behavior: auto; }
-    *, ::before, ::after { transition: none !important; }
+    *, ::before, ::after { animation: none !important; transition: none !important; }
   }
 </style>
 <header class="top"><b id="repo"></b><span id="when"></span><div id="bar"></div></header>
@@ -191,7 +296,36 @@
   <nav class="side" aria-label="題目" id="index"></nav>
   <main class="work">
     <div id="unsaved" role="alert"></div>
-    <div id="view"></div>
+    <div class="stage">
+      <div class="mascot" id="mascot" data-mood="idle" aria-hidden="true">
+<svg viewBox="0 0 120 120"><g class="st-all">
+<g class="st-v st-idle st-done"><path class="st-s1" d="M39 93Q33 98 33 104"/><path class="st-s2" d="M39 93Q33 98 33 104"/></g><g class="st-v st-idle"><path class="st-s1" d="M81 93Q87 98 87 104"/><path class="st-s2" d="M81 93Q87 98 87 104"/></g>
+<g class="st-al"><g class="st-v st-ok"><path class="st-l st-skin" transform="translate(11 55) rotate(-14)" d="M-5.5 4C-8 -2 -7.5 -11 0 -11C6 -11 6.8 -6 6.5 -3.500C9 -7 13 -5 11 -1C9.5 2 7.5 4 5.5 5Z"/><path class="st-s1" d="M39 93Q20 88 14 68"/><path class="st-s2" d="M39 93Q20 88 14 68"/></g>
+
+<g class="st-v st-skip"><path class="st-l st-skin" transform="translate(11 88) rotate(-58)" d="M-5.5 4C-8 -2 -7.5 -11 0 -11C6 -11 6.8 -6 6.5 -3.500C9 -7 13 -5 11 -1C9.5 2 7.5 4 5.5 5Z"/><path class="st-s1" d="M39 93Q30 106 20 96"/><path class="st-s2" d="M39 93Q30 106 20 96"/></g></g>
+<g class="st-ar"><g class="st-v st-ok"><path class="st-l st-skin" transform="translate(109 55) scale(-1 1) rotate(-14)" d="M-5.5 4C-8 -2 -7.5 -11 0 -11C6 -11 6.8 -6 6.5 -3.500C9 -7 13 -5 11 -1C9.5 2 7.5 4 5.5 5Z"/><path class="st-s1" d="M81 93Q100 88 106 68"/><path class="st-s2" d="M81 93Q100 88 106 68"/></g>
+<g class="st-v st-skip"><path class="st-l st-skin" transform="translate(109 88) scale(-1 1) rotate(-58)" d="M-5.5 4C-8 -2 -7.5 -11 0 -11C6 -11 6.8 -6 6.5 -3.500C9 -7 13 -5 11 -1C9.5 2 7.5 4 5.5 5Z"/><path class="st-s1" d="M81 93Q90 106 100 96"/><path class="st-s2" d="M81 93Q90 106 100 96"/></g>
+<g class="st-v st-done"><g class="st-wave"><path class="st-l st-skin" transform="translate(112 61) scale(-1 1) rotate(-20)" d="M-5.5 4C-8 -2 -7.5 -11 0 -11C6 -11 6.8 -6 6.5 -3.500C9 -7 13 -5 11 -1C9.5 2 7.5 4 5.5 5Z"/><path class="st-s1" d="M81 95Q98 98 107 75"/><path class="st-s2" d="M81 95Q98 98 107 75"/></g></g></g>
+<g class="st-body"><path class="st-l st-hoodie" d="M60 78C45 78 36 82 34 93L32 109Q32 113 36 113H84Q88 113 88 109L86 93C84 82 75 78 60 78Z"/>
+<path class="st-l st-n" d="M47 112L50 103H70L73 112"/>
+<path class="st-l st-shade" d="M35 82C36 95 84 95 85 82C82 74 38 74 35 82Z"/><path class="st-cord" d="M54 93V99M66 93V99"/></g>
+<g class="st-head"><path class="st-l st-hair" d="M22 40C17 54 18 66 26 72C31 74 36 73 40 71H80C84 73 89 74 94 72C102 66 103 54 98 40Z"/>
+<path class="st-l st-skin" d="M26 46C26 20 94 20 94 46V56C94 73 79 82 60 82C41 82 26 73 26 56Z"/>
+<g class="st-face"><ellipse class="st-blush" cx="43" cy="71.5" rx="4.8" ry="3"/><ellipse class="st-blush" cx="78" cy="71.5" rx="4.8" ry="3"/>
+<g class="st-v st-idle"><g class="st-eyes"><ellipse class="st-dark" cx="45" cy="61" rx="5.8" ry="7.8"/><circle class="st-hi" cx="43.3" cy="55.5" r="2.4"/><ellipse class="st-dark" cx="75" cy="61" rx="5.8" ry="7.8"/><circle class="st-hi" cx="73.3" cy="55.5" r="2.4"/></g></g>
+<g class="st-v st-ok"><path class="st-l st-n" d="M38 62Q45 51 52 62M68 62Q75 51 82 62"/><path class="st-l st-dark" d="M50 66Q60 68 70 66C70 74 66 78 60 78C54 78 50 74 50 66Z"/><path class="st-tongue" d="M53.5 73Q60 68.5 66.5 73Q64 77 60 77Q56 77 53.5 73Z"/></g>
+<g class="st-v st-no"><circle class="st-l st-hi" cx="45" cy="59" r="9.5"/><circle class="st-l st-hi" cx="75" cy="59" r="9.5"/><circle class="st-dark" cx="45" cy="59" r="2.8"/><circle class="st-dark" cx="75" cy="59" r="2.8"/><path class="st-l st-dark" d="M52 72Q56 68.500 60 71T68 72Q69 80 60 80Q51 80 52 72Z"/></g>
+<g class="st-v st-idle"><path class="st-l st-n" d="M56 73Q60 76.5 64 73"/></g>
+<g class="st-v st-skip"><path class="st-l st-n st-spin st-e1" d="M45.4 60.0L45.7 60.4L45.6 60.9L45.2 61.5L44.3 61.7L43.4 61.4L42.5 60.6L42.2 59.3L42.6 57.8L43.7 56.6L45.5 56.1L47.5 56.5L49.2 57.9L50.1 60.1L49.8 62.6L48.2 64.8L45.6 66.1L42.6 66.0L39.8 64.4L38.0 61.6L37.7 58.0L39.2 54.6L42.2 52.2L46.2 51.4L50.3 52.7"/><path class="st-l st-n st-spin st-e2" d="M74.6 60.0L74.3 60.4L74.4 60.9L74.8 61.5L75.7 61.7L76.6 61.4L77.5 60.6L77.8 59.3L77.4 57.8L76.3 56.6L74.5 56.1L72.5 56.5L70.8 57.9L69.9 60.1L70.2 62.6L71.8 64.8L74.4 66.1L77.4 66.0L80.2 64.4L82.0 61.6L82.3 58.0L80.8 54.6L77.8 52.2L73.8 51.4L69.7 52.7"/><path class="st-l st-n" d="M50 75Q52.5 71 55 74.500T60 74.500T65 74.500T70 73.500"/></g>
+<g class="st-v st-done"><path class="st-l st-n" d="M38 57Q45 66 52 57M68 57Q75 66 82 57M52 69Q60 78 68 69"/></g></g>
+<path class="st-l st-hair" d="M24 61C14 44 18 14 54 12C54 7 59 4 65 5C62 7 62 9 63 12C102 13 106 44 96 61C92 55 90 48 89 38C85 41 81 42 76 41C77 38 76 34 74 31C69 38 60 42 49 42C51 39 51 36 50 33C46 38 39 41 31 41C30 49 28 56 24 61Z"/>
+<g class="st-face"><path class="st-v st-idle st-l st-n" d="M41 48.500Q44.5 46 49 47.500M71 47.500Q75.5 46 79 48.5"/><path class="st-v st-no st-l st-n" d="M36.500 48.500Q42 46.500 48 43M72 43Q78 46.500 83.5 48.500"/><path class="st-v st-skip st-l st-n" d="M39 45Q44 42 49 46M71 48.500Q76 49 81 45.500"/></g>
+</g><g class="st-v st-no"><g class="st-hands"><path class="st-s1" d="M40 98Q14 110 19 88"/><path class="st-s2" d="M40 98Q14 110 19 88"/><path class="st-l st-skin" transform="translate(21 78) rotate(14) scale(1.1)" d="M-5.5 4C-8 -2 -7.5 -11 0 -11C6 -11 6.8 -6 6.5 -3.500C9 -7 13 -5 11 -1C9.5 2 7.5 4 5.5 5Z"/><g transform="translate(120) scale(-1 1)"><path class="st-s1" d="M40 98Q14 110 19 88"/><path class="st-s2" d="M40 98Q14 110 19 88"/><path class="st-l st-skin" transform="translate(21 78) rotate(14) scale(1.1)" d="M-5.5 4C-8 -2 -7.5 -11 0 -11C6 -11 6.8 -6 6.5 -3.500C9 -7 13 -5 11 -1C9.5 2 7.5 4 5.5 5Z"/></g></g><path class="st-l st-sweat" d="M106 26C110 32 111.500 34.500 111.500 37A5 5 0 0 1 101.500 37C101.500 34.500 103 32 106 26Z"/></g>
+<path class="st-v st-skip st-l st-n st-knot" d="M95 25C86 8 106 -2 112 11C117 24 96 28 97 15C99 3 121 8 114 22C109 31 98 24 104 13"/>
+</g></svg>
+      </div>
+      <div id="view"></div>
+    </div>
   </main>
 </div>
 <script>
@@ -213,6 +347,7 @@ let at = 0;
 // The earlier quiz being looked at, if any; at keeps the place in the current one.
 let opened = null;
 let left = null;
+let fresh = -1;
 
 async function save(index, option) {
   try {
@@ -267,13 +402,16 @@ function shuffle(items) {
 function index() {
   document.documentElement.classList.toggle("reviewing", opened !== null);
   document.documentElement.classList.toggle("asking", opened === null && at < total);
+  const before = $("bar").querySelector(".progress > span")?.style.width;
   $("bar").replaceChildren(...(opened === null ? [progress(done(), total, "作答進度"), el("span", { textContent: done() + " / " + total })] :
     [el("p", { className: "keys" }, key("Esc")), button("second", "回到這次測驗", back)]));
+  const fill = $("bar").querySelector(".progress > span");
+  if (fill && before && before !== fill.style.width && !matchMedia("(prefers-reduced-motion: reduce)").matches) fill.animate({ width: [before, fill.style.width] }, { duration: 450, easing: "cubic-bezier(.2, .8, .2, 1)" });
   $("index").replaceChildren(
     el("h2", { className: "cap", textContent: "題目" }),
     el("ol", { className: "list" }, data.questions.map((q, i) =>
       el("li", {}, el("button", { type: "button", className: "jump", "aria-current": opened === null && i === at ? "true" : null, ariaLabel: `第 ${i + 1} 題，${answered(i) ? WORD[kind(i)] : "還沒答"}，${q.question}`, onclick: () => go(i) },
-        el("span", { className: "num", textContent: i + 1 }), el("span", { className: "q", textContent: q.question }), el("span", { className: "state" }, answered(i) && icon(kind(i))))))),
+        el("span", { className: "num", textContent: i + 1 }), el("span", { className: "q", textContent: q.question }), el("span", { className: "state" + (i === fresh ? " fresh" : "") }, answered(i) && icon(kind(i))))))),
     ...(data.history?.length > 0 ? [past()] : []));
 }
 
@@ -293,7 +431,9 @@ function past() {
 function review(n) {
   if (opened === null) left = { view: [...$("view").childNodes], y: scrollY };
   opened = n;
+  fresh = -1;
   index();
+  $("view").className = "enter";
   const quiz = data.history[n];
   const unanswered = quiz.total - quiz.questions.length;
   const heading = el("h1", { className: "score", tabIndex: -1, textContent: `${quiz.total} 件事裡，你知道 ${knownIn(quiz)} 件` });
@@ -327,6 +467,7 @@ function back() {
   const row = opened;
   opened = null;
   index();
+  $("view").className = "";
   $("view").replaceChildren(...left.view);
   scrollTo({ top: left.y, behavior: "instant" });
   // In a question a focused row would take the Enter that leads to the next one.
@@ -335,11 +476,17 @@ function back() {
 }
 
 // total is the results view.
-function go(i) {
+function go(i, answering = false) {
   opened = null;
   at = i;
+  fresh = answering ? i : -1;
   index();
   i < total ? question(i) : result();
+  $("view").className = answering ? "reveal" : "enter";
+  $("view").querySelectorAll(".options li, .change").forEach((node, n) => node.style.setProperty("--n", Math.min(n, 6)));
+  $("mascot").dataset.mood = i < total ? (answered(i) ? kind(i) : "idle") : data.questions.every((_, n) => known(n)) ? "ok" : "done";
+  // Only an answer gets a reaction; going back to one finds the pose it left.
+  $("mascot").classList.toggle("still", i < total && answered(i) && !answering);
   scrollTo(0, 0);
 }
 
@@ -372,7 +519,7 @@ function question(i) {
 function answer(i, choice) {
   answers[i] = choice;
   if (data.record) save(i, choice);
-  go(i);
+  go(i, true);
 }
 
 function next() {
