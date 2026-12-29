@@ -18,6 +18,11 @@ function commit(file: string, message: string, date: Date) {
 
 const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000);
 
+test("the package and the plugin have the same version", async () => {
+  const version = async (path: string) => (await Bun.file(join(import.meta.dir, "..", path)).json()).version;
+  expect(await version("package.json")).toBe(await version(".claude-plugin/plugin.json"));
+});
+
 beforeAll(() => {
   repo = mkdtempSync(join(tmpdir(), "didyouknow-"));
   execFileSync("git", ["-C", repo, "init", "-q"]);

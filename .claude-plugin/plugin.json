@@ -1,6 +1,6 @@
 {
   "name": "didyouknow",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Quiz the person on what agents changed in a repository, from its recent commits",
   "author": {
     "name": "musingfox"

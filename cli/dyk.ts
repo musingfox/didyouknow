@@ -25,7 +25,8 @@ Has an agent write a quiz about the repository's recent commits, then serves it 
          ${CONFIG_PATH}; remove "agent" there to be asked again.
 --model  the model that agent uses, passed to it unchanged. It does not choose the agent. Without it, the
          agent uses your default model.
---since  works as in didyouknow collect.
+--since  12h, 7d, 2w or a date such as 2026-01-31. Without it, the quiz covers what is new since your last
+         finished quiz of the repository, or the last 7 days if there is none.
 
 For example: dyk --agent claude --model sonnet`;
 
