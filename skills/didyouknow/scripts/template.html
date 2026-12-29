@@ -41,15 +41,13 @@
     --edge: light-dark(#cfceca, #494844);
     --soft: light-dark(#63635e, #b5b3ad);
     --ink: light-dark(#21201c, #eeeeec);
-    --ok: light-dark(#2a7e3b, #71d083);
-    --ok-fill: light-dark(#e9f6e9, #1b2a1e);
-    --ok-ink: light-dark(#203c25, #c2f0c2);
-    --no: light-dark(#cb1d63, #ff92ad);
-    --no-fill: light-dark(#ffe9f0, #381525);
-    --no-ink: light-dark(#621639, #fdd3e8);
-    --skip: light-dark(#0d74ce, #70b8ff);
-    --skip-fill: light-dark(#e6f4fe, #0d2847);
-    --skip-ink: light-dark(#113264, #c2e6ff);
+    --ok: light-dark(#cc4e00, #ff9a4d);
+    --ok-fill: light-dark(#ffefd6, #331e0b);
+    --ok-ink: light-dark(#582d1d, #ffe0c2);
+    --no: light-dark(#8e2323, #ffaaa5);
+    --no-fill: light-dark(#fbeaea, #3b1219);
+    --no-ink: light-dark(#641723, #ffd1d9);
+    --skip: light-dark(#c4c1ba, #5c5a55);
     --primary: light-dark(#ef5f00, #f76b15);
     --primary-hover: light-dark(#f76b15, #ff801f);
     --primary-ink: #111110;
@@ -106,11 +104,13 @@
   .split { display: flex; }
   .visit .split { position: absolute; z-index: 2; top: var(--above); left: 50%; flex-direction: column-reverse; width: 1.25rem; height: var(--high); translate: -50%; }
   .visit .part + .part { border-bottom: 2px solid var(--ground); }
+  .tally .part + .part { box-shadow: -2px 0 var(--canvas); }
   .part { forced-color-adjust: none; }
-  .part.ok { background: var(--ok); }
-  .part.skip { background: radial-gradient(circle, var(--skip) 1px, transparent 1.6px) 0 0 / 5px 5px, var(--skip-fill); }
-  .part.no { background: repeating-linear-gradient(135deg, var(--no) 0 3px, var(--no-fill) 3px 5.5px); }
-  .part.none { outline: 1px dashed var(--soft); outline-offset: -1px; }
+  /* Three lightnesses, so that they differ without colour too. */
+  .part.ok { background: var(--primary); }
+  .part.skip { background: var(--skip); }
+  .part.no { background: var(--no); }
+  .part.none { outline: 1px dashed var(--edge); outline-offset: -1px; }
   .legend { display: flex; flex-wrap: wrap; gap: .25rem .9rem; font-variant-numeric: tabular-nums; }
   .legend li { display: flex; align-items: center; gap: .4rem; }
   .legend .part { width: .875rem; height: .875rem; }
@@ -119,7 +119,7 @@
   .icon { flex: none; width: 1.1rem; height: 1.1rem; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
   .icon.ok { color: var(--ok); }
   .icon.no { color: var(--no); }
-  .icon.skip { color: var(--skip); }
+  .icon.skip { color: var(--soft); }
 
   .work { padding: 1.25rem 0 3rem 3rem; }
   .work > * { max-width: 42rem; }
@@ -140,7 +140,7 @@
   .badge .icon { width: .75rem; height: .75rem; }
   .badge.ok { color: var(--ok-ink); }
   .badge.no { color: var(--no-ink); }
-  .badge.skip { color: var(--skip-ink); }
+  .badge.skip { color: var(--soft); }
   .option .badge { margin-top: .2rem; }
   .verdict { display: flex; align-items: center; gap: .6rem; margin-top: 2.25rem; font-size: 1.25rem; font-weight: 650; line-height: 1.5; }
   .verdict .icon { width: 1.4rem; height: 1.4rem; }
