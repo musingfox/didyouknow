@@ -66,6 +66,10 @@ Every quiz asks different things, so take the scores as a rough guide, not as me
 agent cannot serve, you get a single offline HTML file instead, with no history in it, and nothing is
 recorded.
 
+On the results, 分享成績 makes a picture in the page, with your grade, score and counts, for you to download or
+copy and post yourself; nothing is uploaded. It never holds a question, answer or commit, and holds the
+repository's name only if you tick the box for it.
+
 To keep the records elsewhere, such as in a folder that iCloud Drive or Dropbox syncs between your computers,
 create that folder and name it in `~/.config/didyouknow/config.json` on each of them:
 

@@ -177,6 +177,19 @@
   .tally .legend { font-size: .9375rem; }
   .tally .advice { margin-top: .6rem; color: var(--soft); }
   .tally + .why { margin-top: 1.5rem; }
+  .tally .btn { justify-self: start; margin-top: 1rem; }
+
+  .picture { width: min(44rem, 100vw - 2rem); max-height: calc(100dvh - 2rem); margin: auto; padding: 1.5rem; border-radius: .75rem; background: var(--canvas); color: var(--ink); }
+  .picture::backdrop { background: rgb(0 0 0 / .55); }
+  .picture header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 1rem; }
+  .picture header .btn { margin-right: -.75rem; }
+  .picture h2 { font-size: 1.25rem; font-weight: 650; }
+  .picture canvas { display: block; width: 100%; border-radius: .5rem; }
+  .picture .why { margin-top: 1rem; }
+  .picture label { display: flex; align-items: center; gap: .6rem; width: fit-content; margin-top: .5rem; cursor: pointer; }
+  .picture input { width: 1.1rem; height: 1.1rem; accent-color: var(--primary); }
+  .picture input:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+  .picture .acts { flex-wrap: wrap; gap: .75rem; margin-top: 1.25rem; }
   /* Not display: none, which would play the reaction again on the way back. */
   .reviewing .mascot { visibility: hidden; }
   html:not(.reviewing) :is(.place, h1) { max-width: calc(100% - 4rem); }
@@ -340,6 +353,8 @@
     .final .mascot { top: .5rem; left: calc(50% - 5.5rem); width: 11rem; height: 11rem; }
     .tally { min-height: 0; padding: 12.25rem 0 0; text-align: center; }
     .tally .legend { justify-content: center; }
+    .tally .btn { justify-self: center; }
+    .picture { padding: 1.25rem; }
     h1 { font-size: 1.375rem; }
     .score { font-size: 1.625rem; }
     .options:has(.is) li:has(.rest) { display: none; }
@@ -399,6 +414,7 @@
     </div>
   </main>
 </div>
+<dialog class="picture" id="picture" aria-labelledby="picture-title"></dialog>
 <script>
 const data = __QUIZ_DATA__;
 const $ = (id) => document.getElementById(id);
@@ -648,6 +664,9 @@ const GRADES = [
 ];
 const share = () => data.questions.filter((_, i) => known(i)).length / total;
 const grade = () => GRADES.findLast(({ from }) => share() >= from);
+// Rounded down, so that the number never says a grade the person did not reach.
+const percentage = () => Math.floor(share() * 100);
+const sentence = () => `${total} 件事裡，你知道 ${data.questions.filter((_, i) => known(i)).length} 件`;
 
 function countUp(node, to) {
   node.textContent = to;
@@ -663,8 +682,7 @@ function countUp(node, to) {
 
 function tally(heading) {
   const { name, advice } = grade();
-  // Rounded down, so that the number never says a grade the person did not reach.
-  const percent = Math.floor(share() * 100);
+  const percent = percentage();
   const number = el("span");
   const counts = countNow();
   const bar = split(counts, total);
@@ -677,7 +695,102 @@ function tally(heading) {
   if (!graded && !matchMedia("(prefers-reduced-motion: reduce)").matches) bar.animate({ clipPath: ["inset(0 100% 0 0)", "inset(0)"] }, { duration: 1100, easing: "cubic-bezier(.2, .8, .2, 1)" });
   countUp(number, percent);
   return el("div", { className: "tally" }, el("p", { className: "grade", textContent: name }),
-    el("p", { className: "percent", ariaHidden: "true" }, number, el("small", { textContent: "%" })), heading, bar, legend(Object.keys(counts), inWords(counts)), el("p", { className: "advice", textContent: advice }));
+    el("p", { className: "percent", ariaHidden: "true" }, number, el("small", { textContent: "%" })), heading, bar, legend(Object.keys(counts), inWords(counts)), el("p", { className: "advice", textContent: advice }),
+    button("second", "分享成績", sharePicture));
+}
+
+/** The person as a sticker, in the pose they end in, whatever the page's animation is doing. */
+async function sticker(size) {
+  const make = (tag, attributes, ...children) => {
+    const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+    node.append(...children);
+    return node;
+  };
+  // Safari has no CSS filter inside an SVG, so the white edge is drawn below instead.
+  const css = document.querySelector("style").textContent + ".mascot * { animation: none !important; filter: none !important; }";
+  const art = $("mascot").querySelector("svg").cloneNode(true);
+  const svg = make("svg", { viewBox: "-18 -18 156 156", width: size, height: size, style: "color-scheme: light" }, make("style", {}, css),
+    make("g", { class: "mascot", "data-mood": grade().mood }, make("svg", { style: "width: 120px; height: 120px" }, ...art.childNodes)));
+  const image = new Image();
+  image.src = "data:image/svg+xml," + encodeURIComponent(new XMLSerializer().serializeToString(svg));
+  await image.decode();
+  const canvas = el("canvas", { width: size, height: size });
+  const pen = canvas.getContext("2d");
+  for (let turn = 0; turn < 2 * Math.PI; turn += Math.PI / 24) pen.drawImage(image, 14 * Math.cos(turn), 14 * Math.sin(turn), size, size);
+  pen.globalCompositeOperation = "source-in";
+  pen.fillStyle = "#fff";
+  pen.fillRect(0, 0, size, size);
+  pen.globalCompositeOperation = "source-over";
+  pen.drawImage(image, 0, 0, size, size);
+  return canvas;
+}
+
+async function sharePicture() {
+  const person = await sticker(718);
+  if ($("picture").open) return;
+  const { name } = grade();
+  const counts = Object.entries(countNow()).filter(([k]) => k !== "none").map(([k, n]) => `${WORD[k]} ${n}`).join("、");
+  const canvas = el("canvas", { width: 1200, height: 630, role: "img" });
+  const pen = canvas.getContext("2d");
+  const write = (text, x, y, size) => {
+    pen.font = `${size > 40 ? 800 : 600} ${size}px ${getComputedStyle(document.body).fontFamily}`;
+    pen.fillText(text, x, y);
+    return x + pen.measureText(text).width;
+  };
+  const named = el("input", { type: "checkbox", onchange: draw });
+  const status = el("p", { role: "status" });
+
+  function draw() {
+    status.textContent = "";
+    canvas.ariaLabel = `成績圖：${name}，${percentage()}%，${sentence()}，${counts}，dyk-quiz${named.checked ? "，" + data.repo : ""}`;
+    pen.fillStyle = "#f76b15";
+    pen.fillRect(0, 0, 1200, 630);
+    pen.drawImage(person, -38, 0);
+    pen.fillStyle = "#111110";
+    write(name.slice(0, 2), 646, 188, 178);
+    write(name.slice(2), 646, 364, 178);
+    const x = write(percentage() + "%", 650, 474, 100) + 26;
+    sentence().split(/(?<=，)/).forEach((line, n) => write(line, x, 431 + n * 43, 34));
+    write(counts, 650, 537, 36);
+    const source = write("dyk-quiz", 650, 596, 28) + 24;
+    if (!named.checked) return;
+    const letters = [...data.repo];
+    let label = data.repo;
+    while (source + pen.measureText(label).width > 1150) {
+      letters.pop();
+      label = letters.join("") + "…";
+    }
+    write(label, source, 596, 28);
+  }
+
+  function download() {
+    // 60 characters stay under the 255 bytes a file name can have.
+    const repo = named.checked ? [...data.repo.replace(/[^\p{L}\p{M}\p{N}._-]+/gu, "-")].slice(0, 60).join("") + "-" : "";
+    el("a", { href: canvas.toDataURL(), download: `dyk-quiz-${repo}${percentage()}.png` }).click();
+  }
+
+  async function copy() {
+    status.textContent = "";
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": new Promise((resolve) => canvas.toBlob(resolve)) })]);
+      status.textContent = "已複製圖片";
+    } catch {
+      status.textContent = "這個瀏覽器沒辦法複製圖片，請改用下載。";
+    }
+  }
+
+  draw();
+  $("picture").replaceChildren(
+    el("header", {}, el("h2", { id: "picture-title", textContent: "分享成績" }), button("quiet", "關閉", () => $("picture").close())),
+    canvas,
+    el("p", { className: "why", textContent: "圖片裡沒有題目和答案。" }),
+    el("label", {}, named, "放上 repository 名稱"),
+    el("div", { className: "acts" }, el("button", { type: "button", className: "btn main", textContent: "下載圖片", autofocus: true, onclick: download }),
+      navigator.clipboard?.write && window.ClipboardItem && button("second", "複製圖片", copy), status));
+  $("picture").showModal();
+  // Focus on the download button scrolls a low window past the preview.
+  $("picture").scrollTop = 0;
 }
 
 function result() {
@@ -689,7 +802,7 @@ function result() {
   if (unmatched.length > 0) groups.push({ title: "其他題目", commits: [], asked: unmatched });
   const misses = (group) => group.asked.filter((i) => !known(i)).length;
   groups.sort((x, y) => misses(y) - misses(x));
-  const heading = el("h1", { tabIndex: -1, textContent: `${total} 件事裡，你知道 ${data.questions.filter((_, i) => known(i)).length} 件` });
+  const heading = el("h1", { tabIndex: -1, textContent: sentence() });
   $("view").replaceChildren(tally(heading),
     el("p", { className: "why", textContent: "下面是這段時間的全部改動，沒答對的排在前面。選一題可以回去看解說。" }),
     ...groups.map(({ title, detail, commits, asked }) => el("section", { className: "change" },
@@ -708,7 +821,7 @@ document.addEventListener("keydown", (e) => {
 }, true);
 
 document.addEventListener("keydown", (e) => {
-  if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || $("picture").open) return;
   if (opened !== null) {
     if (e.key === "Escape") back();
     return;
