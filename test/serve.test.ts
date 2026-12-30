@@ -212,6 +212,7 @@ test("render stays an offline page that records nothing", async () => {
 });
 
 // Read as the browser reads it, script escapes included.
+// oxlint-disable-next-line typescript/no-implied-eval
 const dataIn = (html: string) => new Function(`return ${/^const data = (.*);$/m.exec(html)![1]}`)();
 
 function writeRecord(state: string, name: string, record: unknown) {

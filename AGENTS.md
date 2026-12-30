@@ -15,12 +15,16 @@ server, records the answers).
 bun install
 bun test
 TEST_RUNTIME=bun bun test test/dyk.test.ts   # dyk on Bun; the default is Node.js
+bun run coverage                             # branch coverage, and fails under the limit in .c8rc.json
+bun run lint
 bun run typecheck
 node cli/dyk.ts --help                       # run from source
 ```
 
-The tests use stand-in agents and never call a model. `main` takes only pull requests on which the tests and the typecheck
-pass. After changing the page, look at it in a browser: light and dark, wide and phone width.
+The tests use stand-in agents and never call a model. `main` takes only pull requests on which everything in
+`.github/workflows/test.yml` passes. Coverage counts only what runs on Node.js in a process of its own, so a test that
+imports a module into Bun adds nothing to it. After changing the page, look at it in a browser: light and dark, wide
+and phone width.
 
 ## Constraints
 

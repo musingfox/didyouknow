@@ -4,9 +4,9 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-// What npm ships, on Node.js. TEST_RUNTIME=bun runs it on Bun.
+// What npm ships, on Node.js. TEST_RUNTIME=bun runs it on Bun, and DYK_ENTRY another build, such as the source.
 const runtime = Bun.which(process.env.TEST_RUNTIME ?? "node")!;
-const dyk = join(import.meta.dir, "../dist/dyk.js");
+const dyk = join(import.meta.dir, "..", process.env.DYK_ENTRY ?? "dist/dyk.js");
 let work: string;
 
 beforeAll(() => {
@@ -235,7 +235,7 @@ for (const agent of ALL) {
       expect(value("--permission-mode")).toBe("dontAsk");
       expect(value("--sandbox")).toBe("read-only");
       expect(call.env.GROK_FOLDER_TRUST).toBe("1");
-      for (const name of ["GROK_CLAUDE_HOOKS_ENABLED", "GROK_CURSOR_MCPS_ENABLED", "GROK_CODEX_SKILLS_ENABLED"]) expect(call.env[name]).toBe("false");
+      for (const variable of ["GROK_CLAUDE_HOOKS_ENABLED", "GROK_CURSOR_MCPS_ENABLED", "GROK_CODEX_SKILLS_ENABLED"]) expect(call.env[variable]).toBe("false");
     }
     if (agent === "pi") {
       for (const flag of ["-p", "--no-session", "--no-extensions", "--no-mcp", "--no-skills", "--no-prompt-templates", "--no-context-files", "--no-approve"]) expect(call.args).toContain(flag);

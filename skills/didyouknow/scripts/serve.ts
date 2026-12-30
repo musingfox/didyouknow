@@ -97,7 +97,7 @@ export async function serve(collection: Collection, input: unknown, stateDir: st
     writeFileSync(temporary, "");
     rmSync(temporary);
   } catch (error) {
-    throw new Error(`Cannot write records to ${directory}: ${(error as Error).message}`);
+    throw new Error(`Cannot write records to ${directory}: ${(error as Error).message}`, { cause: error });
   }
   const html = await render(collection, input, earlierQuizzes(directory));
 
@@ -117,7 +117,7 @@ export async function serve(collection: Collection, input: unknown, stateDir: st
     const entry = record.questions[index as number]!;
     // A reloaded page asks again after it has shown the answers, so the first choice stands.
     if (entry.correct !== null && entry.chosen !== option) return [409, "Already answered"];
-    entry.chosen = option as string | null;
+    entry.chosen = option;
     entry.correct = option === q.answer;
     if (record.questions.every((e) => e.correct !== null)) record.finishedAt ??= new Date().toISOString();
     try {
