@@ -24,8 +24,11 @@ The repository is one plugin with one skill, in the Claude Code format, which ot
 
 `dyk [repo]` has Codex, Claude Code, Grok Build, pi, omp, Antigravity CLI or OpenCode write the quiz without
 an agent session: it asks the agent for the quiz, serves it, and opens it in your browser. Install it with
-`npm install -g dyk-quiz`, or try it once in a repository with `npx dyk-quiz`. `bun add -g dyk-quiz` and
+`npm install -g dyk-quiz`, or try it once in a repository with `npx --prefix / dyk-quiz`. `bun add -g dyk-quiz` and
 `bunx dyk-quiz` do the same; on a computer with only Bun, use `bunx`, because an installed `dyk` starts Node.js.
+
+`--prefix /` keeps npx from reading the project you are in. Without it, npx refuses to run any package in a
+project whose `package.json` npm finds a conflict in, such as `EOVERRIDE`.
 
 Like the skill, it covers what is new since your last finished quiz; `--since` takes `12h`, `7d`, `2w` or a date
 such as `2026-01-31` instead.
