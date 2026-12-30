@@ -21,10 +21,15 @@
     "build": "bun build cli/dyk.ts --target=node --outfile=dist/dyk.js && cp skills/didyouknow/scripts/template.html skills/didyouknow/scripts/guide.md dist/",
     "prepack": "bun run build",
     "test": "bun test",
+    "coverage": "rm -rf coverage && DYK_ENTRY=cli/dyk.ts NODE_V8_COVERAGE=$PWD/coverage/tmp bun test && c8 report",
+    "lint": "oxlint",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
     "@types/bun": "^1.5.0",
+    "c8": "^12.0.0",
+    "oxlint": "^1.100.0",
+    "oxlint-tsgolint": "^7.1.2000",
     "typescript": "^7.1.2"
   }
 }

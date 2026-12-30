@@ -1,0 +1,13 @@
+{
+  "options": {
+    "typeAware": true
+  },
+  "categories": {
+    "correctness": "error"
+  },
+  "rules": {
+    "eslint/no-shadow": "error",
+    "eslint/preserve-caught-error": "error",
+    "typescript/no-unnecessary-type-assertion": "error"
+  }
+}

@@ -15,7 +15,7 @@ export function readConfig(): Record<string, unknown> {
     return config as Record<string, unknown>;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
-    throw new Error(`Cannot read ${CONFIG_PATH}: ${(error as Error).message}`);
+    throw new Error(`Cannot read ${CONFIG_PATH}: ${(error as Error).message}`, { cause: error });
   }
 }
 

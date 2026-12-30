@@ -451,7 +451,7 @@ async function writeQuiz({ command, agent }: Awaited<ReturnType<typeof chooseAge
         return quiz;
       } catch (error) {
         const { message } = error as Error;
-        if (attempt === RUNS) throw new Error(`${agent.name} wrote no usable quiz in ${RUNS} runs. Last error: ${message}`);
+        if (attempt === RUNS) throw new Error(`${agent.name} wrote no usable quiz in ${RUNS} runs. Last error: ${message}`, { cause: error });
         say(`The quiz was refused, so ${agent.name} tries again: ${message}`);
         refusal = `
 ## Your previous answer was refused
@@ -581,7 +581,7 @@ async function present(collection: Collection, quiz: unknown, records: string) {
 function open(url: string) {
   const [command, ...args] = process.platform === "darwin" ? ["open"] : process.platform === "win32" ? ["cmd", "/c", "start", ""] : ["xdg-open"];
   try {
-    spawn(command!, [...args, url], { detached: true, stdio: "ignore" }).on("error", () => {}).unref();
+    spawn(command, [...args, url], { detached: true, stdio: "ignore" }).on("error", () => {}).unref();
   } catch {}
 }
 

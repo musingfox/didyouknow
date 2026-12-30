@@ -1,0 +1,10 @@
+{
+  "temp-directory": "coverage/tmp",
+  "reports-dir": "coverage",
+  "all": true,
+  "include": ["cli/**/*.ts", "skills/**/*.ts"],
+  "reporter": ["text", "html"],
+  "check-coverage": true,
+  "branches": 88,
+  "lines": 97
+}
