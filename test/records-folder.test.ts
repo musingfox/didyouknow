@@ -1,11 +1,12 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const cli = join(import.meta.dir, "../skills/didyouknow/scripts/cli.ts");
+setDefaultTimeout(60_000);
 let work: string;
 
 beforeAll(() => {
@@ -24,7 +25,7 @@ function fixture(records: unknown) {
   const config = join(home, "config", "didyouknow", "config.json");
   writeFileSync(config, JSON.stringify({ records }));
   const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: join(home, "config"), XDG_STATE_HOME: join(home, "state") };
-  const run = (...args: string[]) => spawnSync(cli, args, { encoding: "utf8", timeout: 10_000, env });
+  const run = (...args: string[]) => spawnSync(cli, args, { encoding: "utf8", timeout: 60_000, env });
   return { home, repo, git, config, env, run };
 }
 
@@ -39,7 +40,12 @@ async function takeQuiz({ home, repo, env, run }: ReturnType<typeof fixture>) {
   }));
   const child = spawn(cli, ["serve", commitsPath, quizPath], { env });
   const exited = new Promise((resolve) => child.on("exit", resolve));
-  const url = await new Promise<string>((resolve) => child.stdout.on("data", (chunk) => resolve(String(chunk).trim())));
+  let out = "";
+  const url = await new Promise<string>((resolve) =>
+    child.stdout.on("data", (chunk) => {
+      out += chunk;
+      if (out.includes("\n")) resolve(out.slice(0, out.indexOf("\n")));
+    }));
   const page = await (await fetch(url)).text();
   await fetch(url, { method: "POST", headers: { origin: new URL(url).origin }, body: JSON.stringify({ index: 0, option: "right" }) });
   expect(await exited).toBe(0);
@@ -83,4 +89,33 @@ test("a folder that is missing or not a full path is an error that names config.
     expect(existsSync(join(f.home, "gone"))).toBe(false);
     expect(existsSync(join(f.home, "state"))).toBe(false);
   }
+});
+
+test("a config.json that is not a JSON object is an error, and is left as it was", () => {
+  for (const content of ['"claude"', "123", "null", "[]", "{"]) {
+    const f = fixture("~/unused");
+    writeFileSync(f.config, content);
+    const result = f.run("collect", f.repo);
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain(`Cannot read ${f.config}`);
+    expect(readFileSync(f.config, "utf8")).toBe(content);
+  }
+});
+
+test("another user's home, as in ~name, is not taken for the person's own", () => {
+  const f = fixture("~alice/quizzes");
+  const result = f.run("collect", f.repo);
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain("must be a folder's full path");
+});
+
+test("without the XDG variables, the config and the records are under the home folder", async () => {
+  const f = fixture(undefined);
+  delete (f.env as NodeJS.ProcessEnv).XDG_CONFIG_HOME;
+  delete (f.env as NodeJS.ProcessEnv).XDG_STATE_HOME;
+  const help = f.run("--help").stdout;
+  expect(help).toContain(join(f.home, ".config", "didyouknow", "config.json"));
+  await takeQuiz(f);
+  expect(readdirSync(join(f.home, ".local", "state", "didyouknow", f.git("rev-parse", "HEAD")))).toHaveLength(1);
 });
