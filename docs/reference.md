@@ -23,13 +23,12 @@ This is about `dyk`. Inside an agent session, the skill runs with whatever that 
 With several agents installed, the first run in a terminal asks which one to use and saves it as `agent` in
 `~/.config/didyouknow/config.json`; remove it there to be asked again. With only one installed, dyk uses that one.
 
-`--model` is passed to the agent unchanged and does not choose the agent. Without it, the agent uses your default
-model. When a model cannot be used, dyk shows the agent's own message.
+`--model` is passed to the agent unchanged. Without it, the agent uses your default model.
 
 ## Records
 
 Each quiz is one JSON file in `~/.local/state/didyouknow/<root commit>/`. The page draws your earlier scores from
-them; open a column to see that quiz again. Every quiz asks different things, so take the scores as a rough guide.
+them; open a column to see that quiz again.
 
 To keep them elsewhere, such as in a folder that iCloud Drive or Dropbox syncs between your computers, create that
 folder and name it in `~/.config/didyouknow/config.json` on each of them:
@@ -46,9 +45,8 @@ folder and name it in `~/.config/didyouknow/config.json` on each of them:
 
 ## Team prompt
 
-Your agent shows you the text of `.didyouknow/prompt.md` before it is first used, and again when it changes. Your own
-`prompt.md` wins where the two differ. The approval stays on each computer. It guards against changes you have not
-seen, not against an agent that ignores its instructions.
+Your own `prompt.md` wins where it differs from the repository's. You approve the repository's on each computer. That
+guards against changes you have not seen, not against an agent that ignores its instructions.
 
 ## When something fails
 
