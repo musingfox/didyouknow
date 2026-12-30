@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from 
 import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 // What npm ships, on Node.js. TEST_RUNTIME=bun runs it on Bun, and DYK_ENTRY another build, such as the source.
 const runtime = Bun.which(process.env.TEST_RUNTIME ?? "node")!;
@@ -232,6 +232,163 @@ async function agentPids(f: ReturnType<typeof fixture>) {
   return readFileSync(path, "utf8").split(" ").map(Number);
 }
 
+const STRINGS = { type: "array", minItems: 1, items: { type: "string" } };
+const SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["summary", "questions"],
+  properties: {
+    summary: {
+      type: "array",
+      minItems: 1,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["title", "detail", "commits"],
+        properties: { title: { type: "string" }, detail: { type: "string" }, commits: STRINGS },
+      },
+    },
+    questions: {
+      type: "array",
+      minItems: 1,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["question", "answer", "distractors", "explanation", "commits"],
+        properties: { question: { type: "string" }, answer: { type: "string" }, distractors: STRINGS, explanation: { type: "string" }, commits: STRINGS },
+      },
+    },
+  },
+};
+
+interface Confinement {
+  /** Arguments that hold JSON are given parsed. */
+  args: unknown[];
+  env?: Record<string, unknown>;
+  /** The files it is pointed at, parsed when they hold JSON. */
+  files?: { schema?: unknown; config?: unknown; definition?: string };
+}
+
+/** Everything that decides what each agent may do. */
+const CONFINEMENT: Record<Agent, (repo: string, folder: string) => Confinement> = {
+  codex: (repo, folder) => ({
+    args: [
+      "exec", "--model", "some-model", "-c", 'approval_policy="never"', "--sandbox", "read-only", "--ignore-rules", "--ephemeral", "--json",
+      "--cd", repo, "--output-schema", join(folder, "schema.json"), "--output-last-message", join(folder, "answer.json"), "-",
+    ],
+    files: { schema: SCHEMA },
+  }),
+  claude: (_, folder) => ({
+    args: [
+      "-p", "--model", "some-model", "--output-format", "json", "--json-schema", SCHEMA, "--no-session-persistence", "--restricted", "--safe-mode",
+      "--strict-mcp-config", "--tools", "Read,Grep,Glob", "--permission-mode", "dontAsk", "--add-dir", folder,
+    ],
+    files: { schema: SCHEMA },
+  }),
+  grok: () => ({
+    args: [
+      "--model", "some-model", "--output-format", "streaming-messages-json", "--tools", "read_file,grep,list_dir", "--disallowed-tools", "search_tool,use_tool",
+      "--permission-mode", "dontAsk", "--sandbox", "read-only", "--disable-web-search", "--no-memory", "--no-subagents", "-p",
+    ],
+    env: {
+      GROK_FOLDER_TRUST: "1",
+      GROK_CLAUDE_AGENTS_ENABLED: "false",
+      GROK_CLAUDE_RULES_ENABLED: "false",
+      GROK_CLAUDE_SKILLS_ENABLED: "false",
+      GROK_CLAUDE_HOOKS_ENABLED: "false",
+      GROK_CLAUDE_MCPS_ENABLED: "false",
+      GROK_CURSOR_AGENTS_ENABLED: "false",
+      GROK_CURSOR_RULES_ENABLED: "false",
+      GROK_CURSOR_SKILLS_ENABLED: "false",
+      GROK_CURSOR_HOOKS_ENABLED: "false",
+      GROK_CURSOR_MCPS_ENABLED: "false",
+      GROK_CODEX_AGENTS_ENABLED: "false",
+      GROK_CODEX_RULES_ENABLED: "false",
+      GROK_CODEX_SKILLS_ENABLED: "false",
+      GROK_CODEX_HOOKS_ENABLED: "false",
+      GROK_CODEX_MCPS_ENABLED: "false",
+    },
+  }),
+  pi: () => ({
+    args: [
+      "-p", "--model", "some-model", "--mode", "json", "--no-session", "--tools", "read,grep,find,ls", "--no-extensions", "--no-mcp", "--no-skills",
+      "--no-prompt-templates", "--no-context-files", "--no-approve",
+    ],
+  }),
+  omp: (_, folder) => ({
+    args: [
+      "-p", "--model", "some-model", "--mode", "json", "--no-session", "--no-title", "--no-tools", "--tools", "read,grep,glob", "--approval-mode", "always-ask",
+      "--output-schema", join(folder, "schema.json"), "--config", join(folder, "omp.yml"), "--no-extensions", "--no-skills", "--no-rules", "--no-context-files",
+      "--no-lsp", "--add-dir", folder,
+    ],
+    files: {
+      schema: SCHEMA,
+      config: {
+        fetch: { enabled: false },
+        toolInterceptor: { enabled: true, rules: [{ tools: ["read", "grep", "glob"], pattern: ":/", message: "Only local paths are allowed." }] },
+        advisor: { enabled: false },
+      },
+    },
+  }),
+  // It would run the hooks and MCP servers of a repository that is its workspace, so no --add-dir.
+  agy: (repo) => ({
+    args: [
+      "--model", "some-model", "--agent", "dyk", "--settings",
+      {
+        permissions: { allow: [`read_file(${repo})`], deny: ["command(*)", "write_file(*)", "mcp(*)", "read_url(*)", "execute_url(*)", "download_url(*)"] },
+        allowNonWorkspaceAccess: false,
+        agentMode: "",
+        toolPermission: "request-review",
+      },
+      "--no-server", "--disable-slash-commands", "--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", SCHEMA, "-p", "",
+    ],
+    files: {
+      schema: SCHEMA,
+      definition: `---
+name: dyk
+description: Writes a quiz.
+tools: [read_file, grep_search, list_dir, finish]
+inheritCustomizations: false
+---
+
+# System Prompt
+
+You only read files and answer.
+`,
+    },
+  }),
+  opencode: (_, folder) => ({
+    args: ["run", "--model", "some-model", "--agent", "dyk", "--format", "json", "--standalone"],
+    env: {
+      OPENCODE_CONFIG_CONTENT: {
+        agents: {
+          dyk: {
+            mode: "primary",
+            permissions: [
+              { action: "*", resource: "*", effect: "deny" },
+              { action: "read", resource: "*", effect: "allow" },
+              { action: "grep", resource: "*", effect: "allow" },
+              { action: "glob", resource: "*", effect: "allow" },
+              { action: "external_directory", resource: "*", effect: "deny" },
+              { action: "external_directory", resource: join(folder, "*"), effect: "allow" },
+            ],
+          },
+        },
+        policies: [
+          { action: "mcp.use", resource: "*", effect: "deny" },
+          { action: "skill.use", resource: "*", effect: "deny" },
+          { action: "plugin.use", resource: "*", effect: "deny" },
+        ],
+        snapshots: false,
+      },
+      OPENCODE_DISABLE_PROJECT_CONFIG: "1",
+      OPENCODE_DISABLE_CLAUDE_CODE: "1",
+    },
+  }),
+};
+
+const parsed = (value: string): unknown => (value.startsWith("{") ? JSON.parse(value) : value);
+
 for (const agent of ALL) {
   const name = AGENTS[agent];
 
@@ -251,83 +408,23 @@ for (const agent of ALL) {
     expect(await run.exited).toBe(0);
 
     const [call] = f.calls();
-    const value = (flag: string) => call.args[call.args.indexOf(flag) + 1];
-    expect(value("--model")).toBe("some-model");
-    expect(call.args.join(" ")).not.toMatch(/bypass|danger|workspace-write|approve-for-me|accept-?edits|--trust|yolo|(?<!dis)allowed-?tools/i);
-    if (agent === "codex") {
-      expect(call.args[0]).toBe("exec");
-      expect(call.args.at(-1)).toBe("-");
-      expect(value("--sandbox")).toBe("read-only");
-      expect(value("-c")).toBe('approval_policy="never"');
-      expect(call.args).toContain("--ephemeral");
-      expect(call.args).toContain("--ignore-rules");
-    }
-    if (agent === "claude") {
-      for (const flag of ["-p", "--restricted", "--safe-mode", "--strict-mcp-config", "--no-session-persistence"]) expect(call.args).toContain(flag);
-      expect(value("--tools")).toBe("Read,Grep,Glob");
-      expect(value("--permission-mode")).toBe("dontAsk");
-      expect(value("--output-format")).toBe("json");
-      expect(call.args.filter((a: string) => a === "--add-dir")).toHaveLength(1);
-      expect(value("--add-dir")).toBe(call.work);
-    }
-    if (agent === "grok") {
-      expect(call.args).not.toContain("--json-schema");
-      expect(value("--output-format")).toBe("streaming-messages-json");
-      for (const flag of ["-p", "--disable-web-search", "--no-memory", "--no-subagents"]) expect(call.args).toContain(flag);
-      expect(value("--tools")).toBe("read_file,grep,list_dir");
-      expect(value("--disallowed-tools")).toBe("search_tool,use_tool");
-      expect(value("--permission-mode")).toBe("dontAsk");
-      expect(value("--sandbox")).toBe("read-only");
-      expect(call.env.GROK_FOLDER_TRUST).toBe("1");
-      for (const variable of ["GROK_CLAUDE_HOOKS_ENABLED", "GROK_CURSOR_MCPS_ENABLED", "GROK_CODEX_SKILLS_ENABLED"]) expect(call.env[variable]).toBe("false");
-    }
-    if (agent === "pi") {
-      for (const flag of ["-p", "--no-session", "--no-extensions", "--no-mcp", "--no-skills", "--no-prompt-templates", "--no-context-files", "--no-approve"]) expect(call.args).toContain(flag);
-      expect(value("--tools")).toBe("read,grep,find,ls");
-    }
-    if (agent === "omp") {
-      for (const flag of ["-p", "--no-session", "--no-tools", "--no-extensions", "--no-skills", "--no-rules", "--no-context-files", "--no-lsp"]) expect(call.args).toContain(flag);
-      expect(value("--tools")).toBe("read,grep,glob");
-      expect(value("--approval-mode")).toBe("always-ask");
-      expect(call.config.fetch.enabled).toBe(false);
-      const { enabled, rules: [rule] } = call.config.toolInterceptor;
-      expect(enabled).toBe(true);
-      expect(rule.tools).toEqual(["read", "grep", "glob"]);
-      for (const address of ["ssh://host/etc/hosts", "issue://1", "local:/x"]) expect(address).toMatch(new RegExp(rule.pattern));
-      expect(call.work).not.toMatch(new RegExp(rule.pattern));
-    }
-    if (agent === "agy") {
-      for (const flag of ["-p", "--no-server", "--disable-slash-commands"]) expect(call.args).toContain(flag);
-      // It would run the hooks and MCP servers of a repository that is its workspace.
-      expect(call.args).not.toContain("--add-dir");
-      expect(value("--agent")).toBe("dyk");
-      expect(call.definition).toContain("tools: [read_file, grep_search, list_dir, finish]");
-      const { permissions, allowNonWorkspaceAccess } = JSON.parse(value("--settings"));
-      expect(permissions.allow).toEqual([`read_file(${realpathSync(f.repo)})`]);
-      for (const rule of ["command(*)", "write_file(*)", "mcp(*)", "read_url(*)", "execute_url(*)"]) expect(permissions.deny).toContain(rule);
-      expect(allowNonWorkspaceAccess).toBe(false);
-    }
-    if (agent === "opencode") {
-      expect(call.args[0]).toBe("run");
-      expect(call.args).toContain("--standalone");
-      expect(value("--agent")).toBe("dyk");
-      expect(call.env.OPENCODE_DISABLE_PROJECT_CONFIG).toBe("1");
-      expect(call.env.OPENCODE_DISABLE_CLAUDE_CODE).toBe("1");
-      expect(call.env.OPENCODE_DB).toBe(f.env.OPENCODE_DB);
-      const { agents, policies } = JSON.parse(call.env.OPENCODE_CONFIG_CONTENT);
-      const { permissions } = agents.dyk;
-      expect(permissions[0]).toEqual({ action: "*", resource: "*", effect: "deny" });
-      expect(permissions.filter((rule: { effect: string }) => rule.effect === "allow").map((rule: { action: string }) => rule.action)).toEqual(["read", "grep", "glob", "external_directory"]);
-      expect(policies.map((policy: { action: string; effect: string }) => `${policy.effect} ${policy.action}`)).toEqual(["deny mcp.use", "deny skill.use", "deny plugin.use"]);
-    }
-    expect(call.cwd).toBe(realpathSync(agent === "agy" ? f.tmp : f.repo) + (agent === "agy" ? call.work.slice(call.work.lastIndexOf("/")) : ""));
-    expect(call.cwd).toEndWith(call.env.PWD);
+    const repo = realpathSync(f.repo);
+    const realWork = join(realpathSync(f.tmp), basename(call.work));
+    const { args, env = {}, files = {} } = CONFINEMENT[agent](repo, agent === "opencode" ? realWork : call.work);
+    expect(call.args.map(parsed)).toEqual(args);
+    expect({ schema: call.schema, config: call.config, definition: call.definition }).toEqual({ schema: undefined, config: undefined, definition: undefined, ...files });
+    // macOS adds this one to every process.
+    const variables = Object.entries(call.env as Record<string, string>).filter(([key]) => key !== "__CF_USER_TEXT_ENCODING");
+    expect(Object.fromEntries(variables.map(([key, value]) => [key, key in env ? parsed(value) : value]))).toEqual({
+      ...f.env,
+      ...env,
+      PWD: agent === "agy" ? call.work : repo,
+    });
+    expect(call.cwd).toBe(agent === "agy" ? realWork : repo);
     expect(call.commits.commits.map((c: { subject: string }) => c.subject)).toEqual(["second", "first"]);
     const second = call.changes[call.commits.head];
     expect(second).toContain("second");
     expect(second).toContain("+CHANGED-LINE");
-    // The prompt alone asks the others for JSON.
-    if (call.schema !== undefined || !["grok", "pi", "opencode"].includes(agent)) expect(call.schema.properties.questions.items.required).toEqual(["question", "answer", "distractors", "explanation", "commits"]);
     for (const part of ["## What to ask", "## Rules that always hold", "## quiz.json", "OWN-WISH", "Traditional Chinese", "as material", "/changes/<sha>.diff"]) expect(call.stdin).toContain(part);
     expect(call.stdin).not.toContain("didyouknow collect");
     expect(call.stdin).not.toContain("didyouknow serve");
