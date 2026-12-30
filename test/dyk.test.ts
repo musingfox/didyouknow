@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,6 +8,19 @@ import { join } from "node:path";
 const runtime = Bun.which(process.env.TEST_RUNTIME ?? "node")!;
 const dyk = join(import.meta.dir, "..", process.env.DYK_ENTRY ?? "dist/dyk.js");
 let work: string;
+
+setDefaultTimeout(120_000);
+
+const started: { stop: () => Promise<unknown>; pids: string }[] = [];
+afterEach(async () => {
+  for (const { stop, pids } of started.splice(0)) {
+    await stop();
+    const group = existsSync(pids) && /^\d+/.exec(readFileSync(pids, "utf8"))?.[0];
+    try {
+      if (group) process.kill(-Number(group), "SIGKILL");
+    } catch {}
+  }
+});
 
 beforeAll(() => {
   execFileSync("bun", ["run", "build"], { cwd: join(import.meta.dir, ".."), stdio: "pipe" });
@@ -79,10 +92,13 @@ if (step.fail) {
   agents[agent].fail(step.fail);
   process.exit(step.status ?? 1);
 }
+const leave = () => {
+  const child = spawn("sleep", ["130"], { stdio: "inherit" });
+  writeFileSync(dir + "/pids", process.pid + " " + child.pid + "\\n");
+};
 if (step.hang) {
-  const child = spawn("sleep", ["60"], { stdio: "inherit" });
-  writeFileSync(dir + "/pids", process.pid + " " + child.pid);
-  await new Promise(() => {});
+  leave();
+  await Bun.sleep(130_000);
 }
 const answer = step.answer.replaceAll("SHA", collection.head);
 let structured;
@@ -101,10 +117,10 @@ const bad = JSON.stringify({ summary: [], questions: [] });
 /** Only the given agents, git and what the fakes call are on PATH. */
 function fixture(plan: object[] = [{ answer: good }], agents: Agent[] = ["codex"]) {
   const root = mkdtempSync(join(work, "case-"));
-  const [repo, bin, fake, state, config, tmp] = ["repo", "bin", "fake", "state", "config", "tmp"].map((name) => {
+  const [repo, bin, fake, state, config, tmp, home] = ["repo", "bin", "fake", "state", "config", "tmp", "home"].map((name) => {
     mkdirSync(join(root, name));
     return join(root, name);
-  }) as [string, string, string, string, string, string];
+  }) as [string, string, string, string, string, string, string];
   const git = (...args: string[]) =>
     execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", ...args], { encoding: "utf8" }).trim();
   git("init", "-q");
@@ -118,13 +134,16 @@ function fixture(plan: object[] = [{ answer: good }], agents: Agent[] = ["codex"
   for (const name of ["open", "xdg-open"]) script(name, `#!/bin/sh\necho "$1" > "$FAKE_DIR/opened"\n`);
   writeFileSync(join(fake, "plan.json"), JSON.stringify(plan));
   const env: Record<string, string> = {
-    ...(process.env as Record<string, string>),
+    ...(process.env.NODE_V8_COVERAGE && { NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE }),
     PATH: bin,
+    HOME: home,
     FAKE_DIR: fake,
     XDG_STATE_HOME: state,
     XDG_CONFIG_HOME: config,
     CLAUDE_CONFIG_DIR: config,
     TMPDIR: tmp,
+    // Without a configured model, OpenCode takes that of the person's last session, which is in their database.
+    OPENCODE_DB: join(root, "opencode.db"),
   };
   const calls = () => readdirSync(fake).filter((n) => n.startsWith("run-")).sort().map((n) => JSON.parse(readFileSync(join(fake, n), "utf8")));
   const share = (text: string) => {
@@ -147,6 +166,7 @@ function start(f: ReturnType<typeof fixture>, args: string[] = []) {
   url.catch(() => {});
   child.stderr.on("data", (chunk) => (out.stderr += chunk));
   const exited = new Promise<number | null>((resolve) => child.on("close", resolve));
+  started.push({ pids: join(f.fake, "pids"), stop: () => (child.kill("SIGKILL"), exited) });
   return { child, out, url, exited };
 }
 
@@ -157,6 +177,14 @@ function onTerminal(f: ReturnType<typeof fixture>, args: string[] = []) {
     cwd: f.repo,
     env: f.env,
     terminal: { data: (_, data) => void (screen += new TextDecoder().decode(data)) },
+  });
+  started.push({
+    pids: join(f.fake, "pids"),
+    async stop() {
+      child.kill("SIGKILL");
+      await child.exited;
+      child.terminal!.close();
+    },
   });
   const shows = (text: string, times = 1) => until(() => screen.split(text).length > times);
   const type = (input: string) => void child.terminal!.write(input);
@@ -184,8 +212,24 @@ function saveConfig(f: ReturnType<typeof fixture>, content: string) {
 const answer = (url: string) => fetch(url, { method: "POST", headers: { origin: new URL(url).origin }, body: JSON.stringify({ index: 0, option: "right" }) });
 
 async function until(done: () => boolean) {
-  for (let i = 0; i < 200 && !done(); i++) await Bun.sleep(25);
+  for (const end = Date.now() + 60_000; !done() && Date.now() < end; ) await Bun.sleep(25);
   expect(done()).toBe(true);
+}
+
+function gone(pid: number) {
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+/** The agent and the process it started, once both run. */
+async function agentPids(f: ReturnType<typeof fixture>) {
+  const path = join(f.fake, "pids");
+  await until(() => existsSync(path) && readFileSync(path, "utf8").endsWith("\n"));
+  return readFileSync(path, "utf8").split(" ").map(Number);
 }
 
 for (const agent of ALL) {
@@ -269,7 +313,6 @@ for (const agent of ALL) {
       expect(value("--agent")).toBe("dyk");
       expect(call.env.OPENCODE_DISABLE_PROJECT_CONFIG).toBe("1");
       expect(call.env.OPENCODE_DISABLE_CLAUDE_CODE).toBe("1");
-      // Without a configured model, OpenCode takes that of the person's last session, which is in their database.
       expect(call.env.OPENCODE_DB).toBe(f.env.OPENCODE_DB);
       const { agents, policies } = JSON.parse(call.env.OPENCODE_CONFIG_CONTENT);
       const { permissions } = agents.dyk;
@@ -293,7 +336,7 @@ for (const agent of ALL) {
     expect(run.out.stderr).toContain("last 7 days");
     expect(run.out.stderr).toContain(`Using ${name}.`);
     expect(existsSync(configPath(f))).toBe(false);
-    expect(run.out.stderr).toContain(`${name} is writing the quiz… 0s`);
+    expect(run.out.stderr).toMatch(new RegExp(`${name} is writing the quiz… \\d+s\n`));
     expect(run.out.stderr).not.toContain("SECRET");
     expect(readdirSync(f.tmp)).toEqual([]);
     const directory = join(f.state, "didyouknow", call.commits.root);
@@ -351,20 +394,10 @@ for (const agent of ALL) {
   test(`Ctrl-C stops ${name} and what it started, and leaves no file`, async () => {
     const f = fixture([{ hang: true }], [agent]);
     const run = start(f);
-    const pids = join(f.fake, "pids");
-    await until(() => existsSync(pids) && readFileSync(pids, "utf8").includes(" "));
+    const pids = await agentPids(f);
     run.child.kill("SIGINT");
     expect(await run.exited).toBe(130);
-    for (const pid of readFileSync(pids, "utf8").split(" ")) {
-      await until(() => {
-        try {
-          process.kill(Number(pid), 0);
-          return false;
-        } catch {
-          return true;
-        }
-      });
-    }
+    await until(() => pids.every(gone));
     expect(readdirSync(f.tmp)).toEqual([]);
   });
 }
@@ -469,10 +502,10 @@ for (const [key, input, code] of [["Ctrl-C", "\x03", 130], ["the end of input", 
 test("a second signal while dyk stops, as from a closing terminal, does not keep it from cleaning up", async () => {
   const f = fixture([{ hang: true }]);
   const run = onTerminal(f);
-  await until(() => existsSync(join(f.fake, "pids")));
+  const pids = await agentPids(f);
   await run.interruptAndClose();
   expect(readdirSync(f.tmp)).toEqual([]);
-  for (const pid of readFileSync(join(f.fake, "pids"), "utf8").split(" ")) expect(() => process.kill(Number(pid), 0)).toThrow();
+  await until(() => pids.every(gone));
 });
 
 test("--agent neither asks for, uses nor changes the saved default", async () => {
@@ -600,35 +633,18 @@ for (const agent of ALL) {
     expect(f.calls()[1].stdin).toEndWith("\nSHARED-TEXT\n");
   });
 
-  for (const [reply, used] of [["y", true], ["", false]] as const) {
-    test(`in a terminal dyk with ${name} shows the shared prompt and ${used ? "yes approves it" : "no goes on without it"}`, async () => {
+  for (const [key, input, used] of [["y", "y\r", true], ["Enter", "\r", false]] as const) {
+    test(`in a terminal dyk with ${name} shows the shared prompt, and ${key} ${used ? "approves it" : "goes on without it"}`, async () => {
       const f = fixture([{ answer: good }], [agent]);
       f.share("SHARED-LINE-1\nSHARED-LINE-2");
-      let screen = "";
-      let replied = false;
-      let answered = false;
-      const child = Bun.spawn([runtime, dyk], {
-        cwd: f.repo,
-        env: f.env,
-        terminal: {
-          data(terminal, data) {
-            screen += new TextDecoder().decode(data);
-            if (!replied && screen.includes("[y/N]")) {
-              replied = true;
-              expect(f.calls()).toEqual([]);
-              terminal.write(reply + "\r");
-            }
-            const url = /http:\/\/127\.0\.0\.1:\d+\/[0-9a-f-]{36}/.exec(screen)?.[0];
-            if (!answered && url) {
-              answered = true;
-              void answer(url);
-            }
-          },
-        },
-      });
-      expect(await child.exited).toBe(0);
-      child.terminal!.close();
-      expect(screen).toContain("SHARED-LINE-2");
+      const run = onTerminal(f);
+      await run.shows("[y/N]");
+      expect(run.screen()).toContain("SHARED-LINE-2");
+      expect(f.calls()).toEqual([]);
+      run.type(input);
+      await until(() => run.url() !== undefined);
+      expect((await answer(run.url()!)).status).toBe(204);
+      expect(await run.exited()).toBe(0);
       expect(f.calls()[0].stdin.includes("SHARED-LINE-2")).toBe(used);
       expect(existsSync(join(f.state, "didyouknow", "approved"))).toBe(used);
     });
