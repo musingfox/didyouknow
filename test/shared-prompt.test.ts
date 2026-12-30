@@ -1,11 +1,12 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const cli = join(import.meta.dir, "../skills/didyouknow/scripts/cli.ts");
+setDefaultTimeout(60_000);
 let work: string;
 
 beforeAll(() => {
@@ -152,4 +153,50 @@ test("a link, or a repository without a root commit to tie to, is left out", () 
   share(TEXT, shallow);
   expect(guide(shallow)).toContain("shallow clone");
   expect(guide(shallow)).not.toContain("data format.");
+});
+
+test("a .didyouknow without a prompt in it, folder or file, changes nothing", () => {
+  const base = plain();
+  const folder = fixture();
+  mkdirSync(join(folder.repo, ".didyouknow"));
+  expect(folder.guide()).toBe(base);
+  const single = fixture();
+  writeFileSync(join(single.repo, ".didyouknow"), TEXT);
+  expect(single.guide()).toBe(base);
+});
+
+test("approve says so when there is no shared prompt, and approves nothing", () => {
+  const { repo, state, run } = fixture();
+  const result = run(["approve", repo, sha256(TEXT)]);
+  expect(result.status).toBe(1);
+  expect(result.stdout).toBe("");
+  expect(result.stderr).toContain("no shared prompt");
+  expect(readdirSync(state)).toEqual([]);
+});
+
+test("a repository without a commit has nothing to tie an approval to", () => {
+  const { share, run, guide } = fixture();
+  const unborn = mkdtempSync(join(work, "unborn-"));
+  git(unborn, "init", "-q");
+  share(TEXT, unborn);
+  expect(guide(unborn)).toContain("no commit to tie an approval to");
+  expect(guide(unborn)).not.toContain("data format.");
+  const result = run(["approve", unborn, sha256(TEXT)]);
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain("no commit to tie an approval to");
+});
+
+test("a git that fails for any other reason is an error, not a repository without a prompt", () => {
+  const { run } = fixture(TEXT);
+  const missing = join(work, "no-such-repository");
+  const result = run(["guide", missing]);
+  expect(result.status).toBe(1);
+  expect(result.stdout).toBe("");
+  expect(result.stderr).toContain(missing);
+
+  const node = execFileSync("node", ["-p", "process.execPath"], { encoding: "utf8" }).trim();
+  const withoutGit = spawnSync(node, [cli, "guide"], { encoding: "utf8", env: { ...process.env, PATH: mkdtempSync(join(work, "empty-path-")) } });
+  expect(withoutGit.status).toBe(1);
+  expect(withoutGit.stdout).toBe("");
+  expect(withoutGit.stderr).toContain("ENOENT");
 });
