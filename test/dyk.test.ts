@@ -92,11 +92,17 @@ if (step.fail) {
   agents[agent].fail(step.fail);
   process.exit(step.status ?? 1);
 }
+if (step.lines) {
+  print(...step.lines);
+  if (step.stderr) console.error(step.stderr);
+  process.exit(step.status);
+}
 const leave = () => {
   const child = spawn("sleep", ["130"], { stdio: "inherit" });
   writeFileSync(dir + "/pids", process.pid + " " + child.pid + "\\n");
 };
 if (step.hang) {
+  if (step.stubborn) process.on("SIGINT", () => {});
   leave();
   await Bun.sleep(130_000);
 }
@@ -106,6 +112,10 @@ try {
   structured = JSON.parse(answer);
 } catch {}
 agents[agent].answer(answer, structured);
+if (step.leaves) {
+  leave();
+  process.exit(0);
+}
 `;
 
 const good = JSON.stringify({
@@ -150,7 +160,7 @@ function fixture(plan: object[] = [{ answer: good }], agents: Agent[] = ["codex"
     mkdirSync(join(repo, ".didyouknow"));
     writeFileSync(join(repo, ".didyouknow", "prompt.md"), text);
   };
-  return { root, repo, bin, fake, state, config, tmp, env, git, calls, share };
+  return { root, repo, bin, fake, state, config, tmp, home, env, git, script, calls, share };
 }
 
 function start(f: ReturnType<typeof fixture>, args: string[] = []) {
@@ -499,6 +509,149 @@ for (const agent of ALL) {
   });
 }
 
+for (const [title, signal, code, step] of [
+  ["SIGTERM", "SIGTERM", 143, { hang: true }],
+  ["SIGHUP", "SIGHUP", 129, { hang: true }],
+  ["Ctrl-C", "SIGINT", 130, { hang: true, stubborn: true }],
+] as const) {
+  test(`${title} stops an agent${"stubborn" in step ? " that ignores it" : ""} and what it started, and leaves no file`, async () => {
+    const f = fixture([step]);
+    const run = start(f);
+    const pids = await agentPids(f);
+    run.child.kill(signal);
+    expect(await run.exited).toBe(code);
+    await until(() => pids.every(gone));
+    expect(readdirSync(f.tmp)).toEqual([]);
+  });
+}
+
+test("a signal that arrives before the agent starts keeps it from starting", async () => {
+  const f = fixture();
+  rmSync(join(f.bin, "git"));
+  f.script("git", `#!/bin/sh\ncase " $* " in *" show "*) kill -TERM $PPID;; esac\nexec '${Bun.which("git")}' "$@"\n`);
+  const run = start(f);
+  expect(await run.exited).toBe(143);
+  expect(f.calls()).toEqual([]);
+  expect(readdirSync(f.tmp)).toEqual([]);
+});
+
+test("what an agent leaves running is stopped, and does not hold up the quiz", async () => {
+  const f = fixture([{ answer: good, leaves: true }]);
+  const run = start(f);
+  const url = await run.url;
+  const pids = await agentPids(f);
+  await until(() => pids.every(gone));
+  await answer(url);
+  expect(await run.exited).toBe(0);
+});
+
+const NO_MESSAGE = "it gave no error message";
+for (const [title, agent, step, message] of [
+  ["a failed turn", "codex", { lines: [{ type: "turn.failed", error: { message: "Usage limit" } }], stderr: "log noise", status: 1 }, "Usage limit"],
+  ["an error before a failed turn without a message", "codex", { lines: [{ type: "error", message: "Usage limit" }, { type: "turn.failed" }, { type: "item.completed", message: "Reading." }], status: 1 }, "Usage limit"],
+  ["a denied action and no answer", "agy", { lines: [{ event: "result", result: { status: "SUCCESS", denied_actions: ["command(ls)"] } }], stderr: "Denied: command(ls)", status: 0 }, "Denied: command(ls)"],
+  ["a result with only a subtype", "claude", { lines: [{ type: "result", is_error: true, subtype: "error_max_turns" }], status: 1 }, "error_max_turns"],
+  ["a result with only a subtype", "grok", { lines: [{ type: "result", is_error: true, subtype: "error_max_turns", errors: [] }], status: 0 }, "error_max_turns"],
+  ["a result without a reason", "claude", { lines: [{ type: "result", is_error: true }], status: 1 }, NO_MESSAGE],
+  ...ALL.flatMap((each) => [
+    ["only stderr", each, { lines: [], stderr: "Not logged in", status: 1 }, "Not logged in"] as const,
+    ["nothing at all", each, { lines: [], status: 1 }, NO_MESSAGE] as const,
+  ]),
+] as const) {
+  test(`when ${AGENTS[agent]} fails with ${title}, dyk says ${message}`, async () => {
+    const f = fixture([step], [agent]);
+    const run = start(f);
+    expect(await run.exited).toBe(1);
+    expect(run.out.stderr).toEndWith(`${AGENTS[agent]} failed (${step.status}): ${message}\n`);
+    expect(f.calls()).toHaveLength(1);
+  });
+}
+
+for (const [agent, message] of [["claude", "the answer has no structured_output"], ["grok", "JSON"]] as const) {
+  test(`${AGENTS[agent]} ending well without an answer is asked again`, async () => {
+    const f = fixture([{ lines: [], status: 0 }, { answer: good }], [agent]);
+    const run = start(f);
+    await answer(await run.url);
+    expect(await run.exited).toBe(0);
+    expect(run.out.stderr).toMatch(new RegExp(`so ${AGENTS[agent]} tries again: .*${message}`));
+  });
+}
+
+test("an answer of Antigravity CLI counts even when an action was denied on the way", async () => {
+  const f = fixture(undefined, ["agy"]);
+  const structured_output = JSON.parse(good.replaceAll("SHA", f.git("rev-parse", "HEAD")));
+  writeFileSync(join(f.fake, "plan.json"), JSON.stringify([{ lines: [{ event: "result", result: { status: "SUCCESS", structured_output, denied_actions: ["command(ls)"] } }], status: 0 }]));
+  const run = start(f);
+  await answer(await run.url);
+  expect(await run.exited).toBe(0);
+});
+
+test("an agent that cannot be started is an error, and leaves no file", async () => {
+  const f = fixture();
+  f.script("codex", "#!/nowhere/interpreter\n");
+  const run = start(f);
+  expect(await run.exited).toBe(1);
+  expect(run.out.stderr).toContain("ENOENT");
+  expect(readdirSync(f.tmp)).toEqual([]);
+});
+
+test("the commands git is configured to run for a diff or a signature are not run, and the diffs are plain", async () => {
+  const f = fixture();
+  const ran = join(f.root, "ran");
+  f.script("diff-command", `#!/bin/sh\necho "$0" >> '${ran}'\n`);
+  f.script("gpg", `#!/bin/sh
+case "$*" in
+  *--verify*) echo "$0" >> '${ran}' ;;
+  *) cat > /dev/null; printf '\\n[GNUPG:] SIG_CREATED \\n' >&2; printf -- '-----BEGIN PGP SIGNATURE-----\\n\\nx\\n-----END PGP SIGNATURE-----\\n' ;;
+esac
+`);
+  const command = join(f.bin, "diff-command");
+  for (const [key, value] of [["diff.custom.textconv", command], ["diff.custom.command", command], ["diff.external", command], ["gpg.program", join(f.bin, "gpg")], ["log.showSignature", "true"], ["color.ui", "always"]] as const) f.git("config", key, value);
+  writeFileSync(join(f.repo, ".gitattributes"), "*.js diff=custom\n");
+  writeFileSync(join(f.repo, "購物車.js"), "CHANGED-LINE\n");
+  f.git("add", ".");
+  f.git("commit", "-q", "-S", "-m", "second");
+  expect(f.git("cat-file", "commit", "HEAD")).toContain("gpgsig");
+  const run = start(f);
+  await answer(await run.url);
+  expect(await run.exited).toBe(0);
+  const [call] = f.calls();
+  const diff = call.changes[call.commits.head];
+  expect(diff).toContain("\n+++ b/購物車.js\n");
+  expect(diff).toContain("\n+CHANGED-LINE\n");
+  expect(existsSync(ran)).toBe(false);
+});
+
+test("a bare repository is quizzed on from its own folder", async () => {
+  const f = fixture();
+  const bare = join(f.root, "bare");
+  execFileSync("git", ["clone", "-q", "--bare", f.repo, bare]);
+  const run = start(f, [bare]);
+  await answer(await run.url);
+  expect(await run.exited).toBe(0);
+  expect(f.calls()[0].cwd).toBe(realpathSync(bare));
+});
+
+test("without a command that opens a browser, the quiz is still served", async () => {
+  const f = fixture();
+  for (const name of ["open", "xdg-open"]) rmSync(join(f.bin, name));
+  const run = start(f);
+  expect((await answer(await run.url)).status).toBe(204);
+  expect(await run.exited).toBe(0);
+  expect(run.out.stderr).not.toContain("ENOENT");
+});
+
+for (const [args, code, stream] of [[["--help"], 0, "stdout"], [["-h"], 0, "stdout"], [[".", "."], 1, "stderr"]] as const) {
+  test(`dyk ${args.join(" ")} prints the usage on ${stream} and runs nothing`, async () => {
+    const f = fixture();
+    const run = start(f, [...args]);
+    expect(await run.exited).toBe(code);
+    expect(run.out[stream]).toStartWith("Usage: dyk [repo]");
+    expect(run.out[stream === "stdout" ? "stderr" : "stdout"]).toBe("");
+    expect(f.calls()).toEqual([]);
+  });
+}
+
 test("with both agents installed, dyk asks which one and runs the one named", async () => {
   const f = fixture(undefined, BOTH);
   for (const args of [[], ["--model", "sonnet"]]) {
@@ -530,12 +683,15 @@ test("with every agent installed, the question lists them all", async () => {
 });
 
 test("Claude Code gets the person's default model and nothing else of their settings", async () => {
-  const f = fixture([{ answer: good }, { answer: good }], ["claude"]);
-  for (const [settings, passed] of [
-    [{ model: "my-model", hooks: { Stop: [] } }, ['{"model":"my-model"}']],
-    [{ hooks: { Stop: [] } }, []],
+  const f = fixture([{ answer: good }, { answer: good }, { answer: good }], ["claude"]);
+  mkdirSync(join(f.home, ".claude"));
+  for (const [directory, settings, passed] of [
+    [f.config, { model: "my-model", hooks: { Stop: [] } }, ['{"model":"my-model"}']],
+    [f.config, { hooks: { Stop: [] } }, []],
+    [join(f.home, ".claude"), { model: "home-model" }, ['{"model":"home-model"}']],
   ] as const) {
-    writeFileSync(join(f.config, "settings.json"), JSON.stringify(settings));
+    writeFileSync(join(directory, "settings.json"), JSON.stringify(settings));
+    if (directory !== f.config) delete f.env.CLAUDE_CONFIG_DIR;
     const run = start(f, ["--since", "7d"]);
     await answer(await run.url);
     expect(await run.exited).toBe(0);
@@ -706,15 +862,42 @@ test("an unsupported agent, a missing one and none at all are errors", async () 
   const none = start(f);
   expect(await none.exited).toBe(1);
   expect(none.out.stderr).toContain("Codex (codex), Claude Code (claude)");
+
+  delete f.env.PATH;
+  const pathless = start(f);
+  expect(await pathless.exited).toBe(1);
+  expect(pathless.out.stderr).toContain("No supported agent is installed");
   expect(f.calls()).toEqual([]);
+});
+
+const REPLIES = [
+  ["y", "y\r", true],
+  ["Enter", "\r", false],
+  ["YES", "YES\r", true],
+  ["n", "n\r", false],
+  ["no", "no\r", false],
+  ["yesterday", "yesterday\r", false],
+  ["the end of input", "\x04", false],
+] as const;
+
+test("a shared prompt that cannot be used is reported and left out", async () => {
+  const f = fixture();
+  f.share("SHARED-TEXT\u{200B}");
+  const run = start(f);
+  await answer(await run.url);
+  expect(await run.exited).toBe(0);
+  expect(run.out.stderr).toContain("prompt.md is not used: it holds an invisible character, U+200B.");
+  expect(f.calls()[0].stdin).not.toContain("SHARED-TEXT");
 });
 
 for (const agent of ALL) {
   const name = AGENTS[agent];
 
   test(`without a terminal ${name} gets no unapproved shared prompt, and gets an approved one`, async () => {
-    const f = fixture([{ answer: good }, { answer: good }], [agent]);
+    const f = fixture([{ answer: good }, { answer: bad }, { answer: good }], [agent]);
     f.share("SHARED-TEXT");
+    mkdirSync(join(f.config, "didyouknow"));
+    writeFileSync(join(f.config, "didyouknow", "prompt.md"), "OWN-WISH");
     const run = start(f);
     await answer(await run.url);
     await run.exited;
@@ -727,10 +910,15 @@ for (const agent of ALL) {
     const approved = start(f, ["--since", "7d"]);
     await answer(await approved.url);
     await approved.exited;
-    expect(f.calls()[1].stdin).toEndWith("\nSHARED-TEXT\n");
+    expect(f.calls()).toHaveLength(3);
+    // It claims everything after it.
+    for (const { stdin } of f.calls().slice(1)) {
+      expect(stdin).toContain("OWN-WISH");
+      expect(stdin).toEndWith("\nSHARED-TEXT\n");
+    }
   });
 
-  for (const [key, input, used] of [["y", "y\r", true], ["Enter", "\r", false]] as const) {
+  for (const [key, input, used] of agent === "codex" ? REPLIES : REPLIES.slice(0, 2)) {
     test(`in a terminal dyk with ${name} shows the shared prompt, and ${key} ${used ? "approves it" : "goes on without it"}`, async () => {
       const f = fixture([{ answer: good }], [agent]);
       f.share("SHARED-LINE-1\nSHARED-LINE-2");
