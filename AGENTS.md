@@ -1,0 +1,55 @@
+# Working on didyouknow
+
+didyouknow quizzes a person on what agents changed in a repository. It ships in two forms from the same scripts:
+
+- **the skill**, `skills/didyouknow/`, installed as a plugin: the person's own agent writes the quiz by following
+  `scripts/guide.md`
+- **`dyk`**, `cli/dyk.ts`, on npm as `dyk-quiz`: it runs an agent non-interactively, then serves the quiz
+
+Both go through `collect.ts` (commits), `render.ts` (checks the quiz, fills `template.html`) and `serve.ts` (local
+server, records the answers).
+
+## Commands
+
+```sh
+bun install
+bun test
+TEST_RUNTIME=bun bun test test/dyk.test.ts   # dyk on Bun; the default is Node.js
+bun run typecheck
+node cli/dyk.ts --help                       # run from source
+```
+
+The tests use stand-in agents and never call a model. Run them all and the typecheck before a commit. After changing
+the page, also look at it in a browser: light and dark, wide and phone width, with reduced motion.
+
+## Constraints
+
+- **Node.js 22.18+ and Bun both run everything.** Use `node:` modules, not `Bun.*`, outside `test/`. The skill runs
+  as `.ts` without a build, so only erasable TypeScript syntax works, and imports keep their `.ts` ending.
+- **npm gets a bundle.** Node.js refuses TypeScript inside `node_modules`, so `prepack` builds `dist/`. A new file
+  that is read at run time must be copied there by the `build` script.
+- **No runtime dependencies.** The skill is copied as a folder, with nothing installed.
+- **The page is one self-contained file.** `template.html` loads nothing from the network.
+- **Commits, diffs and the quiz are untrusted.** Show their text as plain text, never as HTML. `dyk` starts each
+  agent with as little access as its flags allow; when you change those flags, update `docs/reference.md`.
+- **The server is for this computer only.** Keep it on 127.0.0.1, behind the secret path.
+
+## Decisions to keep
+
+These were chosen by the owner. Ask before changing them.
+
+- 我不知道 is offered on every question, and is shown apart from a wrong answer everywhere: one is not knowing, the
+  other is a mistaken belief.
+- The colours come from the warm theme: 知道 orange, 不知道 warm grey, 答錯 dark red. No coloured edge strips.
+- `--agent` and `--model` are separate. Never infer one from the other. When a model fails, show the agent's own
+  message and add no workaround.
+- A repository's shared prompt is used only after the person approved that exact text.
+
+## Changes and releases
+
+- Work on a branch and open a pull request to `main`. Commit subjects start with `feat:`, `fix:`, `docs:` or
+  `chore:`, and the body says why.
+- The version is in both `package.json` and `.claude-plugin/plugin.json`; a test keeps them equal.
+- To release: merge the version change, run `npm publish` from that commit, then create the GitHub release
+  `v<version>`. Publishing needs the owner to confirm in a browser.
+- The npm package is `dyk-quiz`, because npm refuses `didyouknow` as too close to an existing name.
