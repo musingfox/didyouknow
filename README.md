@@ -2,6 +2,8 @@
 
 # didyouknow
 
+English | [繁體中文](https://github.com/musingfox/didyouknow/blob/main/README.zh-tw.md)
+
 [![npm](https://img.shields.io/npm/v/dyk-quiz?color=f76b15)](https://www.npmjs.com/package/dyk-quiz)
 [![Node.js 22.18+](https://img.shields.io/badge/node-22.18%2B-f76b15)](https://nodejs.org)
 [![License: MIT](https://img.shields.io/badge/license-MIT-f76b15)](https://github.com/musingfox/didyouknow/blob/main/LICENSE)
