@@ -47,6 +47,7 @@ These were chosen by the owner. Ask before changing them.
 
 ## Changes and releases
 
+- `README.md` and `README.zh-tw.md` say the same thing. Change both together.
 - Work on a branch and open a pull request to `main`. Commit subjects start with `feat:`, `fix:`, `docs:` or
   `chore:`, and the body says why.
 - The version is in both `package.json` and `.claude-plugin/plugin.json`; a test keeps them equal.
