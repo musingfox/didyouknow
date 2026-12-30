@@ -8,7 +8,7 @@
 [![Node.js 22.18+](https://img.shields.io/badge/node-22.18%2B-f76b15)](https://nodejs.org)
 [![License: MIT](https://img.shields.io/badge/license-MIT-f76b15)](https://github.com/musingfox/didyouknow/blob/main/LICENSE)
 
-commit 是 agent 寫的，你知道它們改了什麼嗎？didyouknow 會請 agent 讀過最近的 commit，出題考你：專案現在怎麼運作、做了哪些決定、拿掉了什麼。你在瀏覽器裡作答，每一題都有解說，並附上可以查證的 commit。
+didyouknow 會請 agent 讀過最近的 commit，出題考你：專案現在怎麼運作、做了哪些決定、拿掉了什麼。每一題都有解說，並附上相關的 commit。
 
 | 作答 | 看看漏了什麼 |
 |---|---|
@@ -44,13 +44,11 @@ npx --prefix / dyk-quiz
 | `dyk --agent claude` | 這次改用另一個 agent：`codex`、`claude`、`grok`、`pi`、`omp`、`agy` 或 `opencode` |
 | `dyk --model sonnet` | 改用該 agent 的另一個模型 |
 
-不確定答案時，可以選「我不知道」。它和答錯會分開計算。
-
 `dyk` 預設用繁體中文出題。想用其他語言，寫在[你的 prompt 檔](#調整題目與設定)裡就可以。
 
 ## 在 agent 裡使用
 
-先安裝 plugin，再對 agent 說：**「用 didyouknow 考我這個 repo 最近 7 天的改動。」** 記得說出 didyouknow 這個名字，否則 agent 可能會自己隨意出題。
+先安裝 plugin，再對 agent 說：**「用 didyouknow 考我這個 repo 最近 7 天的改動。」** 不說出名字，agent 可能會自己隨意出題。
 
 | Agent | 安裝 |
 |---|---|
@@ -72,15 +70,14 @@ npx --prefix / dyk-quiz
 ## 隱私
 
 - agent 會把讀到的 commit 和 diff 傳給它自己的模型供應商。
-- 測驗頁在你的電腦上執行，作答紀錄也留在你的電腦，位置是 `~/.local/state/didyouknow/`。
-- 「分享成績」會產生一張圖，由你自己決定要不要貼出去，不會上傳任何東西。
-- agent 可能出錯。每一題都附上 commit，你可以自己查證。
+- 測驗頁在你的電腦上執行，不會上傳任何東西。作答紀錄存在 `~/.local/state/didyouknow/`。
+- agent 可能出錯，有疑問時請查看題目附上的 commit。
 
 各 agent 的權限、紀錄同步和疑難排解，請看[參考文件（英文）](https://github.com/musingfox/didyouknow/blob/main/docs/reference.md)。
 
 ## 參與開發
 
-歡迎開 [issue](https://github.com/musingfox/didyouknow/issues) 和 pull request。執行、測試和修改專案的方式寫在 [AGENTS.md（英文）](https://github.com/musingfox/didyouknow/blob/main/AGENTS.md)，人和 agent 都適用。
+歡迎開 [issue](https://github.com/musingfox/didyouknow/issues) 和 pull request。開始之前請先看 [AGENTS.md（英文）](https://github.com/musingfox/didyouknow/blob/main/AGENTS.md)。安全性問題請[私下回報](https://github.com/musingfox/didyouknow/security/advisories/new)。
 
 ## 授權
 

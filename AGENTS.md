@@ -19,8 +19,8 @@ bun run typecheck
 node cli/dyk.ts --help                       # run from source
 ```
 
-The tests use stand-in agents and never call a model. Run them all and the typecheck before a commit. After changing
-the page, also look at it in a browser: light and dark, wide and phone width, with reduced motion.
+The tests use stand-in agents and never call a model. `main` takes only pull requests on which the tests and the typecheck
+pass. After changing the page, look at it in a browser: light and dark, wide and phone width.
 
 ## Constraints
 
@@ -48,9 +48,7 @@ These were chosen by the owner. Ask before changing them.
 ## Changes and releases
 
 - `README.md` and `README.zh-tw.md` say the same thing. Change both together.
-- Work on a branch and open a pull request to `main`. Commit subjects start with `feat:`, `fix:`, `docs:` or
-  `chore:`, and the body says why.
+- Commit subjects start with `feat:`, `fix:`, `docs:`, `ci:` or `chore:`, and the body says why.
 - The version is in both `package.json` and `.claude-plugin/plugin.json`; a test keeps them equal.
 - To release: merge the version change, run `npm publish` from that commit, then create the GitHub release
   `v<version>`. Publishing needs the owner to confirm in a browser.
-- The npm package is `dyk-quiz`, because npm refuses `didyouknow` as too close to an existing name.

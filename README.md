@@ -8,9 +8,8 @@ English | [繁體中文](https://github.com/musingfox/didyouknow/blob/main/READM
 [![Node.js 22.18+](https://img.shields.io/badge/node-22.18%2B-f76b15)](https://nodejs.org)
 [![License: MIT](https://img.shields.io/badge/license-MIT-f76b15)](https://github.com/musingfox/didyouknow/blob/main/LICENSE)
 
-Agents write your commits. didyouknow has an agent read them back and quiz you on what the project does now, what
-was decided and what was removed. You answer in your browser, and each answer comes with an explanation and the
-commits that prove it.
+didyouknow has an agent read your recent commits and quiz you on what the project does now, what was decided and
+what was removed. Each answer comes with an explanation and the commits behind it.
 
 | Answer | See what you missed |
 |---|---|
@@ -50,12 +49,10 @@ With Bun, use `bunx dyk-quiz`.
 | `dyk --agent claude` | Uses another agent this time: `codex`, `claude`, `grok`, `pi`, `omp`, `agy` or `opencode` |
 | `dyk --model sonnet` | Uses another model of that agent |
 
-Not sure about an answer? Choose 我不知道 ("I don't know"). It is counted apart from a wrong answer.
-
 ## Use it inside your agent
 
-Install the plugin, then ask: **"Use didyouknow to quiz me on this repo's last 7 days."** Say the name, or the agent
-may make up a quiz of its own.
+Install the plugin, then ask: **"Use didyouknow to quiz me on this repo's last 7 days."** Without the
+name, the agent may make up a quiz of its own.
 
 | Agent | Install |
 |---|---|
@@ -77,18 +74,17 @@ may make up a quiz of its own.
 ## Privacy
 
 - The agent sends the commits and diffs it reads to its own model provider.
-- The page runs on your computer, and your answers stay there, in `~/.local/state/didyouknow/`.
-- 分享成績 ("share my score") makes a picture for you to post yourself. Nothing is uploaded.
-- An agent can be wrong. Every question cites its commits, so you can check.
+- The page runs on your computer, and uploads nothing. Your answers stay in `~/.local/state/didyouknow/`.
+- The agent can be wrong. When in doubt, check the commits a question cites.
 
-The [reference](https://github.com/musingfox/didyouknow/blob/main/docs/reference.md) has what each agent is allowed to do, how to sync your records, and
-help when something fails.
+The [reference](https://github.com/musingfox/didyouknow/blob/main/docs/reference.md) covers what each agent is allowed to do, syncing your records, and
+what to do when something fails.
 
 ## Contributing
 
 [Issues](https://github.com/musingfox/didyouknow/issues) and pull requests are welcome.
-[AGENTS.md](https://github.com/musingfox/didyouknow/blob/main/AGENTS.md) explains how to run, test and change the
-project, for people and agents alike.
+Start with [AGENTS.md](https://github.com/musingfox/didyouknow/blob/main/AGENTS.md). Report a security problem
+[privately](https://github.com/musingfox/didyouknow/security/advisories/new).
 
 ## License
 
