@@ -214,6 +214,7 @@ test("the result names the level that was reached, and never a higher number", a
     [2, 10, 20, "靈魂出竅"],
     [3, 10, 30, "還在暖機"],
     [5, 10, 50, "還在暖機"],
+    [29, 50, 58, "還在暖機"],
     [6, 10, 60, "掌握大半"],
     [8, 9, 88, "掌握大半"],
     [9, 10, 90, "瞭若指掌"],
@@ -234,12 +235,13 @@ test("earlier quizzes are listed newest first, and one can be opened and left ag
   const question = { question: "q", answer: "right", distractors: ["wrong", "other"], explanation: "why" };
   const { url } = await served(quizOf(2), {
     earlier: [
+      { startedAt: "2019-01-15T12:00:00.000Z", questions: Array.from({ length: 50 }, (_, n) => ({ ...question, chosen: n < 29 ? "right" : "wrong", correct: n < 29 })) },
       { startedAt: "2020-01-15T12:00:00.000Z", questions: [{ ...question, chosen: "right", correct: true }] },
       { startedAt: "2021-03-15T12:00:00.000Z", questions: [{ ...question, question: "missed", chosen: "wrong", correct: false }, { ...question, question: "skipped", chosen: null, correct: false }, { ...question, question: "known", chosen: "right", correct: true }, { ...question, question: "secret", chosen: null, correct: null }] },
     ],
   });
   await visit(url, async (page) => {
-    expect(await page.shown(".visit b")).toEqual(["25%", "100%"]);
+    expect(await page.shown(".visit b")).toEqual(["25%", "100%", "58%"]);
     expect((await page.names(".visit"))[0]).toEndWith("，4 題裡知道 1 題、不知道 1 題、答錯 1 題、沒答 1 題，25%，沒答完");
     await page.click(".visit", "25%");
     expect(await page.shown("h1, .change h2, .change .verdict")).toEqual(["4 件事裡，你知道 1 件", "missed", "和你想的不一樣", "skipped", "你選了「我不知道」", "known", "你知道這件事"]);

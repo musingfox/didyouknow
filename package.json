@@ -22,7 +22,7 @@
     "prepack": "bun run build",
     "test": "bun test",
     "coverage": "rm -rf coverage && DYK_ENTRY=cli/dyk.ts NODE_V8_COVERAGE=$PWD/coverage/tmp bun test && c8 report",
-    "lint": "oxlint",
+    "lint": "oxlint cli skills test",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
