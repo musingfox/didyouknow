@@ -21,7 +21,8 @@ bun run typecheck
 node cli/dyk.ts --help                       # run from source
 ```
 
-The tests use stand-in agents and never call a model. `main` takes only pull requests on which everything in
+The tests use stand-in agents and never call a model. `test/page.test.ts` opens the page in headless Chrome or
+Chromium; if Bun does not find yours, set `BUN_CHROME_PATH`. `main` takes only pull requests on which everything in
 `.github/workflows/test.yml` passes. Coverage counts only what runs on Node.js in a process of its own, so a test that
 imports a module into Bun adds nothing to it. After changing the page, look at it in a browser: light and dark, wide
 and phone width.

@@ -1,0 +1,319 @@
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
+import { spawn, type ChildProcess } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import type { Collection } from "../skills/didyouknow/scripts/collect.ts";
+import { render } from "../skills/didyouknow/scripts/render.ts";
+
+setDefaultTimeout(120_000);
+
+const cli = join(import.meta.dir, "../skills/didyouknow/scripts/cli.ts");
+const sha = "a".repeat(40);
+const collection: Collection = {
+  repo: "/work/project",
+  root: "b".repeat(40),
+  head: sha,
+  since: "2026-01-01T12:00:00.000Z",
+  until: "2026-01-08T12:00:00.000Z",
+  commits: [{ sha, date: "2026-01-05T12:00:00.000Z", subject: "the subject", body: "", files: [] }],
+};
+const servers: ChildProcess[] = [];
+let work: string;
+
+beforeAll(() => {
+  work = mkdtempSync(join(tmpdir(), "didyouknow-page-"));
+});
+afterAll(() => {
+  for (const server of servers) server.kill();
+  rmSync(work, { recursive: true, force: true });
+});
+
+const quizOf = (count: number) => ({
+  summary: [{ title: "the change", detail: "the detail", commits: [sha] }],
+  questions: Array.from({ length: count }, (_, n) => ({ question: `question ${n + 1}`, answer: "right", distractors: ["wrong", "other"], explanation: `reason ${n + 1}`, commits: [sha] })),
+});
+
+async function offline(quiz: unknown) {
+  const path = join(mkdtempSync(join(work, "offline-")), "quiz.html");
+  writeFileSync(path, await render(collection, quiz));
+  return pathToFileURL(path).href;
+}
+
+async function served(quiz: unknown, { from = collection, earlier = [] as unknown[] } = {}) {
+  const home = mkdtempSync(join(work, "served-"));
+  const directory = join(home, "didyouknow", from.root!);
+  mkdirSync(directory, { recursive: true });
+  earlier.forEach((record, n) => writeFileSync(join(directory, `earlier-${n}.json`), JSON.stringify(record)));
+  const [commitsPath, quizPath] = [join(home, "commits.json"), join(home, "quiz.json")];
+  writeFileSync(commitsPath, JSON.stringify(from));
+  writeFileSync(quizPath, JSON.stringify(quiz));
+  const server = spawn("node", [cli, "serve", commitsPath, quizPath], { stdio: ["ignore", "pipe", "inherit"], env: { ...process.env, XDG_STATE_HOME: home, XDG_CONFIG_HOME: home } });
+  servers.push(server);
+  const exited = new Promise((resolve) => server.on("exit", resolve));
+  const url = await new Promise<string>((resolve, reject) => {
+    let out = "";
+    server.stdout.on("data", (chunk) => (out += chunk).includes("\n") && resolve(out.trim()));
+    server.on("error", reject).on("exit", () => reject(new Error("the server ended before it printed a URL")));
+  });
+  const recorded = () => {
+    const name = readdirSync(directory).find((n) => n.endsWith(".json") && !n.startsWith("earlier-"));
+    return name && JSON.parse(readFileSync(join(directory, name), "utf8"));
+  };
+  return { url, directory, server, exited, recorded };
+}
+
+async function eventually(check: () => void | Promise<void>) {
+  const deadline = Date.now() + 30_000;
+  for (;;) {
+    try {
+      return await check();
+    } catch (error) {
+      if (Date.now() > deadline) throw error;
+    }
+    await Bun.sleep(20);
+  }
+}
+
+class Page {
+  view: Bun.WebView;
+  constructor(view: Bun.WebView) {
+    this.view = view;
+  }
+
+  /** What each match shows, as one line. */
+  shown(selector: string) {
+    return this.view.evaluate<string[]>(`[...document.querySelectorAll(${JSON.stringify(selector)})].map((node) => node.innerText.replace(/\\s+/g, " ").trim())`);
+  }
+
+  names(selector: string) {
+    return this.view.evaluate<string[]>(`[...document.querySelectorAll(${JSON.stringify(selector)})].map((node) => node.ariaLabel)`);
+  }
+
+  async options() {
+    return (await this.shown(".option")).map((option) => option.replace(/^\d+ /, "")).sort();
+  }
+
+  async click(selector: string, text: string) {
+    const path = await this.view.evaluate<string | null>(`(() => {
+      let node = [...document.querySelectorAll(${JSON.stringify(selector)})].find((n) => n.innerText.includes(${JSON.stringify(text)}));
+      if (!node) return null;
+      const steps = [];
+      for (; node.parentElement; node = node.parentElement) steps.unshift(\`:nth-child(\${[...node.parentElement.children].indexOf(node) + 1})\`);
+      return [":root", ...steps].join(" > ");
+    })()`);
+    if (path === null) throw new Error(`No ${selector} shows "${text}"`);
+    await this.view.scrollTo(path);
+    await this.view.click(path);
+  }
+
+  async press(key: string, autoRepeat = false) {
+    const code = /^\d$/.test(key) ? `Digit${key}` : key.length === 1 ? `Key${key.toUpperCase()}` : key;
+    const text = key === "Enter" ? "\r" : key.length === 1 ? key : undefined;
+    const windowsVirtualKeyCode = { Enter: 13, Escape: 27 }[key] ?? key.toUpperCase().charCodeAt(0);
+    await this.view.cdp("Input.dispatchKeyEvent", { type: text ? "keyDown" : "rawKeyDown", key, code, text, windowsVirtualKeyCode, autoRepeat });
+    if (!autoRepeat) await this.view.cdp("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode });
+  }
+
+  /** null is 我不知道. */
+  async answer(choice: string | null) {
+    const at = (await this.shown(".option .text")).indexOf(choice ?? "");
+    await this.press(choice === null ? "0" : String(at + 1));
+  }
+}
+
+async function visit(url: string, act: (page: Page) => Promise<void>, failedRequests: string[] = []) {
+  const errors: unknown[] = [];
+  const requests: string[] = [];
+  await using view = new Bun.WebView({
+    width: 1280,
+    height: 1000,
+    // Never the person's own running browser.
+    backend: { type: "chrome", url: false },
+    console: (type, ...args) => type === "error" && errors.push(args),
+  });
+  await view.navigate("about:blank");
+  const on = <T>(type: string, listener: (data: T) => void) => view.addEventListener(type, (event) => listener((event as unknown as { data: T }).data));
+  on<{ exceptionDetails: { exception?: { description?: string } } }>("Runtime.exceptionThrown", ({ exceptionDetails }) => errors.push(exceptionDetails.exception?.description));
+  on<{ entry: { level: string; text: string } }>("Log.entryAdded", ({ entry }) => entry.level === "error" && errors.push(entry.text));
+  on<{ request: { url: string } }>("Network.requestWillBeSent", ({ request }) => requests.push(request.url));
+  for (const domain of ["Runtime", "Log", "Network"]) await view.cdp(`${domain}.enable`);
+  await view.navigate(url);
+  await act(new Page(view));
+  // What the page did before this has been reported once it answers; only a failed request may come later.
+  await view.evaluate("0");
+  expect(requests).toContain(url);
+  expect(requests.filter((to) => to !== url && !/^(data|blob):/.test(to))).toEqual([]);
+  await eventually(() => expect(errors.length).toBeGreaterThanOrEqual(failedRequests.length));
+  expect(errors).toEqual(failedRequests.map((reason) => `Failed to load resource: ${reason}`));
+}
+
+test("a right answer, a wrong answer and 我不知道 are shown and recorded as three different things", async () => {
+  const { url, recorded, exited } = await served(quizOf(3));
+  const answers = [
+    { choice: "right", button: ".option", verdict: "你知道這件事", options: ["other", "right 你選對了", "wrong"], word: "知道", record: { chosen: "right", correct: true } },
+    { choice: "wrong", button: ".option", verdict: "和你想的不一樣", options: ["other", "right 實際上", "wrong 你選的"], word: "答錯", record: { chosen: "wrong", correct: false } },
+    { choice: "我不知道", button: ".btn", verdict: "現在你知道了", options: ["other", "right 實際上", "wrong"], word: "不知道", record: { chosen: null, correct: false } },
+  ];
+  await visit(url, async (page) => {
+    for (const [n, { choice, button, verdict, options, word, record }] of answers.entries()) {
+      expect(await page.shown(".place, h1")).toEqual([`第 ${n + 1} 題，共 3 題`, `question ${n + 1}`]);
+      await page.click(button, choice);
+      expect(await page.shown(".verdict")).toEqual([verdict]);
+      expect(await page.options()).toEqual(options);
+      expect(await page.shown(".why, .sources code, .sources span")).toEqual([`reason ${n + 1}`, sha.slice(0, 10), "the subject"]);
+      expect((await page.names(".jump"))[n]).toBe(`第 ${n + 1} 題，${word}，question ${n + 1}`);
+      await eventually(() => expect(recorded()?.questions[n]).toMatchObject(record));
+      await page.click(".btn", n < 2 ? "下一題" : "看結果");
+    }
+    expect(await page.shown(".tally h1, .tally .legend li")).toEqual(["3 件事裡，你知道 1 件", "知道 1 題", "不知道 1 題", "答錯 1 題"]);
+    expect(await page.shown(".back")).toEqual(["知道 question 1", "答錯 question 2 right", "不知道 question 3 right"]);
+    await eventually(async () => expect(await page.shown(".percent")).toEqual(["33%"]));
+  });
+  expect(await exited).toBe(0);
+  expect(recorded().finishedAt).not.toBeNull();
+});
+
+test("HTML in the quiz, the commits and the earlier quizzes is shown as text and runs nothing", async () => {
+  const html = (name: string) => `<b>${name}</b> <!-- <script>ran()</script> <img src=x onerror=ran()>`;
+  const repo = "<img src=x onerror=ran()>";
+  const quiz = {
+    summary: [{ title: html("title"), detail: html("detail"), commits: [sha] }],
+    questions: [{ question: html("question"), answer: html("answer"), distractors: [html("distractor")], explanation: html("explanation"), commits: [sha] }],
+  };
+  const old = { question: html("old question"), answer: html("old answer"), chosen: html("old choice"), correct: false, explanation: html("old explanation"), distractors: [html("old distractor")] };
+  const { url } = await served(quiz, {
+    from: { ...collection, repo: `/work/${repo}`, commits: [{ ...collection.commits[0]!, subject: html("subject") }] },
+    earlier: [{ startedAt: "2020-01-15T12:00:00.000Z", questions: [old, { ...old, chosen: old.answer, correct: true }] }],
+  });
+  await visit(url, async (page) => {
+    const reads = async (...names: string[]) => {
+      const [all] = await page.shown("body");
+      for (const text of [repo, ...names.map(html)]) expect(all).toContain(text);
+    };
+    await reads("question", "answer", "distractor");
+    await page.answer(html("distractor"));
+    await reads("question", "answer", "distractor", "explanation", "subject");
+    await page.press("Enter");
+    await page.click("summary", "1 個 commit");
+    await reads("title", "detail", "question", "answer", "subject");
+    await page.click(".btn", "分享成績");
+    await eventually(async () => expect(await page.shown("dialog[open] h2")).toEqual(["分享成績"]));
+    await page.click("label", "放上 repository 名稱");
+    expect((await page.names("canvas"))[0]).toEndWith(repo);
+    await page.click(".btn", "關閉");
+    await page.click(".visit", "50%");
+    await reads("old question", "old answer", "old choice", "old explanation", "old distractor");
+  });
+});
+
+test("the result names the level that was reached, and never a higher number", async () => {
+  for (const [known, total, percent, level] of [
+    [0, 10, 0, "靈魂出竅"],
+    [2, 10, 20, "靈魂出竅"],
+    [3, 10, 30, "還在暖機"],
+    [5, 10, 50, "還在暖機"],
+    [6, 10, 60, "掌握大半"],
+    [8, 9, 88, "掌握大半"],
+    [9, 10, 90, "瞭若指掌"],
+    [10, 10, 100, "瞭若指掌"],
+  ] as const) {
+    await visit(await offline(quizOf(total)), async (page) => {
+      for (let n = 0; n < total; n++) {
+        await page.answer(n < known ? "right" : "wrong");
+        await page.press("Enter");
+      }
+      expect(await page.shown(".grade, .tally h1")).toEqual([level, `${total} 件事裡，你知道 ${known} 件`]);
+      expect(await page.names(".tally .split")).toEqual([`答對率 ${percent}%`]);
+    });
+  }
+});
+
+test("earlier quizzes are listed newest first, and one can be opened and left again", async () => {
+  const question = { question: "q", answer: "right", distractors: ["wrong", "other"], explanation: "why" };
+  const { url } = await served(quizOf(2), {
+    earlier: [
+      { startedAt: "2020-01-15T12:00:00.000Z", questions: [{ ...question, chosen: "right", correct: true }] },
+      { startedAt: "2021-03-15T12:00:00.000Z", questions: [{ ...question, question: "missed", chosen: "wrong", correct: false }, { ...question, question: "skipped", chosen: null, correct: false }, { ...question, question: "known", chosen: "right", correct: true }, { ...question, question: "secret", chosen: null, correct: null }] },
+    ],
+  });
+  await visit(url, async (page) => {
+    expect(await page.shown(".visit b")).toEqual(["25%", "100%"]);
+    expect((await page.names(".visit"))[0]).toEndWith("，4 題裡知道 1 題、不知道 1 題、答錯 1 題、沒答 1 題，25%，沒答完");
+    await page.click(".visit", "25%");
+    expect(await page.shown("h1, .change h2, .change .verdict")).toEqual(["4 件事裡，你知道 1 件", "missed", "和你想的不一樣", "skipped", "你選了「我不知道」", "known", "你知道這件事"]);
+    expect((await page.shown("body"))[0]).not.toContain("secret");
+    await page.press("Escape");
+    expect(await page.shown("h1")).toEqual(["question 1"]);
+    for (const choice of ["right", "wrong"]) {
+      await page.answer(choice);
+      await page.press("Enter");
+    }
+    expect((await page.shown(".visit"))[0]).toBe("50% 這次");
+  });
+});
+
+test("the person is told which answers were not saved, and can go on", async () => {
+  const { url, directory, server, exited, recorded } = await served(quizOf(3));
+  await visit(url, async (page) => {
+    chmodSync(directory, 0o500);
+    await page.answer("right");
+    await eventually(async () => expect(await page.shown("[role=alert]")).toEqual(["第 1 題的答案沒有記錄下來。可以繼續作答。"]));
+    chmodSync(directory, 0o700);
+    await page.press("Enter");
+    await page.answer("right");
+    await eventually(() => expect(recorded()?.questions[1].chosen).toBe("right"));
+    server.kill();
+    await exited;
+    await page.press("Enter");
+    await page.answer("right");
+    await eventually(async () => expect(await page.shown("[role=alert]")).toEqual(["第 1、3 題的答案沒有記錄下來。可以繼續作答。"]));
+    await page.press("Enter");
+    expect(await page.shown(".tally h1")).toEqual(["3 件事裡，你知道 3 件"]);
+  }, ["the server responded with a status of 500 (Internal Server Error)", "net::ERR_CONNECTION_REFUSED"]);
+});
+
+test("the offline page works without a server and tries to save nothing", async () => {
+  await visit(await offline(quizOf(2)), async (page) => {
+    expect(await page.shown("#repo, .visit")).toEqual(["project"]);
+    await page.click(".option", "right");
+    await page.click(".btn", "下一題");
+    await page.click(".btn", "我不知道");
+    await page.click(".btn", "看結果");
+    expect(await page.shown("[role=alert], .tally h1")).toEqual(["", "2 件事裡，你知道 1 件"]);
+  });
+});
+
+test("a reload starts the page over, while the first recorded answer stands", async () => {
+  const { url, recorded } = await served(quizOf(2));
+  await visit(url, async (page) => {
+    await page.answer("wrong");
+    await eventually(() => expect(recorded()?.questions[0].chosen).toBe("wrong"));
+    await page.view.reload();
+    expect(await page.shown("#bar, .place, .verdict")).toEqual(["0 / 2", "第 1 題，共 2 題"]);
+    await page.answer("right");
+    expect(await page.shown(".verdict")).toEqual(["你知道這件事"]);
+    await eventually(async () => expect(await page.shown("[role=alert]")).toEqual(["第 1 題的答案沒有記錄下來。可以繼續作答。"]));
+    expect(recorded().questions[0]).toMatchObject({ chosen: "wrong", correct: false });
+  }, ["the server responded with a status of 409 (Conflict)"]);
+});
+
+test("the keyboard answers and moves, and a held Enter does not skip the explanation", async () => {
+  await visit(await offline(quizOf(3)), async (page) => {
+    await page.press("4");
+    expect(await page.shown("#bar")).toEqual(["0 / 3"]);
+    const second = (await page.shown(".option .text"))[1]!;
+    await page.press("2");
+    expect((await page.shown(".option"))[1]).toBe(`2 ${second} ${second === "right" ? "你選對了" : "你選的"}`);
+    await page.press("Enter", true);
+    expect(await page.shown("h1")).toEqual(["question 1"]);
+    await page.press("Enter");
+    expect(await page.shown("h1")).toEqual(["question 2"]);
+    await page.press("j");
+    expect(await page.shown("h1")).toEqual(["question 3"]);
+    await page.press("k");
+    await page.press("0");
+    expect(await page.shown("h1, .verdict")).toEqual(["question 2", "現在你知道了"]);
+  });
+});
