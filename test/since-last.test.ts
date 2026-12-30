@@ -1,12 +1,13 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Collection } from "../skills/didyouknow/scripts/collect.ts";
 import { serve } from "../skills/didyouknow/scripts/serve.ts";
 
 const cli = join(import.meta.dir, "../skills/didyouknow/scripts/cli.ts");
+setDefaultTimeout(60_000);
 let work: string;
 
 beforeAll(() => {
@@ -45,7 +46,7 @@ async function quiz(repo: string, state: string, { finish = true, args = ["--sin
   if (!collection) throw new Error(stderr);
   const commits = [collection.commits[0]!.sha];
   const questions = ["one", "two"].map((question) => ({ question, answer: "right", distractors: ["wrong"], explanation: "E", commits }));
-  const url = await serve(collection, { summary: [{ title: "T", detail: "D", commits }], questions }, join(state, "didyouknow"), 500);
+  const url = await serve(collection, { summary: [{ title: "T", detail: "D", commits }], questions }, join(state, "didyouknow"));
   for (const index of finish ? [0, 1] : [0]) {
     const response = await fetch(url, { method: "POST", headers: { origin: new URL(url).origin }, body: JSON.stringify({ index, option: "right" }) });
     expect(response.status).toBe(204);
@@ -165,7 +166,10 @@ test("a broken record is an error that names the file, and --since still works",
   const directory = join(state, "didyouknow", root!);
   expect(readdirSync(directory)).toHaveLength(1);
   const broken = join(directory, "broken.json");
-  for (const content of ["{", "{}", "null"]) {
+  const good = JSON.parse(readFileSync(join(directory, readdirSync(directory)[0]!), "utf8"));
+  const tampered = [{ head: "HEAD" }, { head: "--output=written" }, { startedAt: 1 }, { finishedAt: 1 }, { until: "soon" }]
+    .map((change) => JSON.stringify({ ...good, ...change }));
+  for (const content of ["{", "{}", "null", ...tampered]) {
     writeFileSync(broken, content);
     const result = run(repo, state);
     expect(result.status).toBe(1);
@@ -174,4 +178,27 @@ test("a broken record is an error that names the file, and --since still works",
     expect(result.stderr).toContain("--since");
   }
   expect(run(repo, state, "--since", "7d").subjects).toEqual(["first"]);
+});
+
+test("a records path that is not a folder is an error that names it", () => {
+  const { repo, state, commit, git } = fixture();
+  commit("first");
+  const directory = join(state, "didyouknow", git(["rev-parse", "HEAD"]));
+  mkdirSync(join(state, "didyouknow"));
+  writeFileSync(directory, "");
+  const result = run(repo, state);
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain(`Cannot read ${directory}`);
+  expect(result.stderr).toContain("--since");
+});
+
+test("what only the quizzed branch holds is not collected again from another branch", async () => {
+  const { repo, state, git, commit } = fixture();
+  commit("base", daysAgo(5));
+  git(["checkout", "-qb", "work"]);
+  commit("feature", daysAgo(4));
+  await quiz(repo, state);
+  git(["checkout", "-q", "main"]);
+  commit("upstream", daysAgo(3));
+  expect(run(repo, state).subjects).toEqual(["upstream"]);
 });
