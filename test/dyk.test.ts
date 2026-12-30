@@ -1,13 +1,26 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 // What npm ships, on Node.js. TEST_RUNTIME=bun runs it on Bun, and DYK_ENTRY another build, such as the source.
 const runtime = Bun.which(process.env.TEST_RUNTIME ?? "node")!;
 const dyk = join(import.meta.dir, "..", process.env.DYK_ENTRY ?? "dist/dyk.js");
 let work: string;
+
+setDefaultTimeout(120_000);
+
+const started: { stop: () => Promise<unknown>; pids: string }[] = [];
+afterEach(async () => {
+  for (const { stop, pids } of started.splice(0)) {
+    await stop();
+    const group = existsSync(pids) && /^\d+/.exec(readFileSync(pids, "utf8"))?.[0];
+    try {
+      if (group) process.kill(-Number(group), "SIGKILL");
+    } catch {}
+  }
+});
 
 beforeAll(() => {
   execFileSync("bun", ["run", "build"], { cwd: join(import.meta.dir, ".."), stdio: "pipe" });
@@ -79,10 +92,19 @@ if (step.fail) {
   agents[agent].fail(step.fail);
   process.exit(step.status ?? 1);
 }
+if (step.lines) {
+  print(...step.lines);
+  if (step.stderr) console.error(step.stderr);
+  process.exit(step.status);
+}
+const leave = () => {
+  const child = spawn("sleep", ["130"], { stdio: "inherit" });
+  writeFileSync(dir + "/pids", process.pid + " " + child.pid + "\\n");
+};
 if (step.hang) {
-  const child = spawn("sleep", ["60"], { stdio: "inherit" });
-  writeFileSync(dir + "/pids", process.pid + " " + child.pid);
-  await new Promise(() => {});
+  if (step.stubborn) process.on("SIGINT", () => {});
+  leave();
+  await Bun.sleep(130_000);
 }
 const answer = step.answer.replaceAll("SHA", collection.head);
 let structured;
@@ -90,6 +112,10 @@ try {
   structured = JSON.parse(answer);
 } catch {}
 agents[agent].answer(answer, structured);
+if (step.leaves) {
+  leave();
+  process.exit(0);
+}
 `;
 
 const good = JSON.stringify({
@@ -101,10 +127,10 @@ const bad = JSON.stringify({ summary: [], questions: [] });
 /** Only the given agents, git and what the fakes call are on PATH. */
 function fixture(plan: object[] = [{ answer: good }], agents: Agent[] = ["codex"]) {
   const root = mkdtempSync(join(work, "case-"));
-  const [repo, bin, fake, state, config, tmp] = ["repo", "bin", "fake", "state", "config", "tmp"].map((name) => {
+  const [repo, bin, fake, state, config, tmp, home] = ["repo", "bin", "fake", "state", "config", "tmp", "home"].map((name) => {
     mkdirSync(join(root, name));
     return join(root, name);
-  }) as [string, string, string, string, string, string];
+  }) as [string, string, string, string, string, string, string];
   const git = (...args: string[]) =>
     execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", ...args], { encoding: "utf8" }).trim();
   git("init", "-q");
@@ -118,20 +144,23 @@ function fixture(plan: object[] = [{ answer: good }], agents: Agent[] = ["codex"
   for (const name of ["open", "xdg-open"]) script(name, `#!/bin/sh\necho "$1" > "$FAKE_DIR/opened"\n`);
   writeFileSync(join(fake, "plan.json"), JSON.stringify(plan));
   const env: Record<string, string> = {
-    ...(process.env as Record<string, string>),
+    ...(process.env.NODE_V8_COVERAGE && { NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE }),
     PATH: bin,
+    HOME: home,
     FAKE_DIR: fake,
     XDG_STATE_HOME: state,
     XDG_CONFIG_HOME: config,
     CLAUDE_CONFIG_DIR: config,
     TMPDIR: tmp,
+    // Without a configured model, OpenCode takes that of the person's last session, which is in their database.
+    OPENCODE_DB: join(root, "opencode.db"),
   };
   const calls = () => readdirSync(fake).filter((n) => n.startsWith("run-")).sort().map((n) => JSON.parse(readFileSync(join(fake, n), "utf8")));
   const share = (text: string) => {
     mkdirSync(join(repo, ".didyouknow"));
     writeFileSync(join(repo, ".didyouknow", "prompt.md"), text);
   };
-  return { root, repo, bin, fake, state, config, tmp, env, git, calls, share };
+  return { root, repo, bin, fake, state, config, tmp, home, env, git, script, calls, share };
 }
 
 function start(f: ReturnType<typeof fixture>, args: string[] = []) {
@@ -147,6 +176,7 @@ function start(f: ReturnType<typeof fixture>, args: string[] = []) {
   url.catch(() => {});
   child.stderr.on("data", (chunk) => (out.stderr += chunk));
   const exited = new Promise<number | null>((resolve) => child.on("close", resolve));
+  started.push({ pids: join(f.fake, "pids"), stop: () => (child.kill("SIGKILL"), exited) });
   return { child, out, url, exited };
 }
 
@@ -157,6 +187,14 @@ function onTerminal(f: ReturnType<typeof fixture>, args: string[] = []) {
     cwd: f.repo,
     env: f.env,
     terminal: { data: (_, data) => void (screen += new TextDecoder().decode(data)) },
+  });
+  started.push({
+    pids: join(f.fake, "pids"),
+    async stop() {
+      child.kill("SIGKILL");
+      await child.exited;
+      child.terminal!.close();
+    },
   });
   const shows = (text: string, times = 1) => until(() => screen.split(text).length > times);
   const type = (input: string) => void child.terminal!.write(input);
@@ -184,9 +222,182 @@ function saveConfig(f: ReturnType<typeof fixture>, content: string) {
 const answer = (url: string) => fetch(url, { method: "POST", headers: { origin: new URL(url).origin }, body: JSON.stringify({ index: 0, option: "right" }) });
 
 async function until(done: () => boolean) {
-  for (let i = 0; i < 200 && !done(); i++) await Bun.sleep(25);
+  for (const end = Date.now() + 60_000; !done() && Date.now() < end; ) await Bun.sleep(25);
   expect(done()).toBe(true);
 }
+
+function gone(pid: number) {
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+/** The agent and the process it started, once both run. */
+async function agentPids(f: ReturnType<typeof fixture>) {
+  const path = join(f.fake, "pids");
+  await until(() => existsSync(path) && readFileSync(path, "utf8").endsWith("\n"));
+  return readFileSync(path, "utf8").split(" ").map(Number);
+}
+
+const STRINGS = { type: "array", minItems: 1, items: { type: "string" } };
+const SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["summary", "questions"],
+  properties: {
+    summary: {
+      type: "array",
+      minItems: 1,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["title", "detail", "commits"],
+        properties: { title: { type: "string" }, detail: { type: "string" }, commits: STRINGS },
+      },
+    },
+    questions: {
+      type: "array",
+      minItems: 1,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["question", "answer", "distractors", "explanation", "commits"],
+        properties: { question: { type: "string" }, answer: { type: "string" }, distractors: STRINGS, explanation: { type: "string" }, commits: STRINGS },
+      },
+    },
+  },
+};
+
+interface Confinement {
+  /** Arguments that hold JSON are given parsed. */
+  args: unknown[];
+  env?: Record<string, unknown>;
+  /** The files it is pointed at, parsed when they hold JSON. */
+  files?: { schema?: unknown; config?: unknown; definition?: string };
+}
+
+/** Everything that decides what each agent may do. */
+const CONFINEMENT: Record<Agent, (repo: string, folder: string) => Confinement> = {
+  codex: (repo, folder) => ({
+    args: [
+      "exec", "--model", "some-model", "-c", 'approval_policy="never"', "--sandbox", "read-only", "--ignore-rules", "--ephemeral", "--json",
+      "--cd", repo, "--output-schema", join(folder, "schema.json"), "--output-last-message", join(folder, "answer.json"), "-",
+    ],
+    files: { schema: SCHEMA },
+  }),
+  claude: (_, folder) => ({
+    args: [
+      "-p", "--model", "some-model", "--output-format", "json", "--json-schema", SCHEMA, "--no-session-persistence", "--restricted", "--safe-mode",
+      "--strict-mcp-config", "--tools", "Read,Grep,Glob", "--permission-mode", "dontAsk", "--add-dir", folder,
+    ],
+    files: { schema: SCHEMA },
+  }),
+  grok: () => ({
+    args: [
+      "--model", "some-model", "--output-format", "streaming-messages-json", "--tools", "read_file,grep,list_dir", "--disallowed-tools", "search_tool,use_tool",
+      "--permission-mode", "dontAsk", "--sandbox", "read-only", "--disable-web-search", "--no-memory", "--no-subagents", "-p",
+    ],
+    env: {
+      GROK_FOLDER_TRUST: "1",
+      GROK_CLAUDE_AGENTS_ENABLED: "false",
+      GROK_CLAUDE_RULES_ENABLED: "false",
+      GROK_CLAUDE_SKILLS_ENABLED: "false",
+      GROK_CLAUDE_HOOKS_ENABLED: "false",
+      GROK_CLAUDE_MCPS_ENABLED: "false",
+      GROK_CURSOR_AGENTS_ENABLED: "false",
+      GROK_CURSOR_RULES_ENABLED: "false",
+      GROK_CURSOR_SKILLS_ENABLED: "false",
+      GROK_CURSOR_HOOKS_ENABLED: "false",
+      GROK_CURSOR_MCPS_ENABLED: "false",
+      GROK_CODEX_AGENTS_ENABLED: "false",
+      GROK_CODEX_RULES_ENABLED: "false",
+      GROK_CODEX_SKILLS_ENABLED: "false",
+      GROK_CODEX_HOOKS_ENABLED: "false",
+      GROK_CODEX_MCPS_ENABLED: "false",
+    },
+  }),
+  pi: () => ({
+    args: [
+      "-p", "--model", "some-model", "--mode", "json", "--no-session", "--tools", "read,grep,find,ls", "--no-extensions", "--no-mcp", "--no-skills",
+      "--no-prompt-templates", "--no-context-files", "--no-approve",
+    ],
+  }),
+  omp: (_, folder) => ({
+    args: [
+      "-p", "--model", "some-model", "--mode", "json", "--no-session", "--no-title", "--no-tools", "--tools", "read,grep,glob", "--approval-mode", "always-ask",
+      "--output-schema", join(folder, "schema.json"), "--config", join(folder, "omp.yml"), "--no-extensions", "--no-skills", "--no-rules", "--no-context-files",
+      "--no-lsp", "--add-dir", folder,
+    ],
+    files: {
+      schema: SCHEMA,
+      config: {
+        fetch: { enabled: false },
+        toolInterceptor: { enabled: true, rules: [{ tools: ["read", "grep", "glob"], pattern: ":/", message: "Only local paths are allowed." }] },
+        advisor: { enabled: false },
+      },
+    },
+  }),
+  // It would run the hooks and MCP servers of a repository that is its workspace, so no --add-dir.
+  agy: (repo) => ({
+    args: [
+      "--model", "some-model", "--agent", "dyk", "--settings",
+      {
+        permissions: { allow: [`read_file(${repo})`], deny: ["command(*)", "write_file(*)", "mcp(*)", "read_url(*)", "execute_url(*)", "download_url(*)"] },
+        allowNonWorkspaceAccess: false,
+        agentMode: "",
+        toolPermission: "request-review",
+      },
+      "--no-server", "--disable-slash-commands", "--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", SCHEMA, "-p", "",
+    ],
+    files: {
+      schema: SCHEMA,
+      definition: `---
+name: dyk
+description: Writes a quiz.
+tools: [read_file, grep_search, list_dir, finish]
+inheritCustomizations: false
+---
+
+# System Prompt
+
+You only read files and answer.
+`,
+    },
+  }),
+  opencode: (_, folder) => ({
+    args: ["run", "--model", "some-model", "--agent", "dyk", "--format", "json", "--standalone"],
+    env: {
+      OPENCODE_CONFIG_CONTENT: {
+        agents: {
+          dyk: {
+            mode: "primary",
+            permissions: [
+              { action: "*", resource: "*", effect: "deny" },
+              { action: "read", resource: "*", effect: "allow" },
+              { action: "grep", resource: "*", effect: "allow" },
+              { action: "glob", resource: "*", effect: "allow" },
+              { action: "external_directory", resource: "*", effect: "deny" },
+              { action: "external_directory", resource: join(folder, "*"), effect: "allow" },
+            ],
+          },
+        },
+        policies: [
+          { action: "mcp.use", resource: "*", effect: "deny" },
+          { action: "skill.use", resource: "*", effect: "deny" },
+          { action: "plugin.use", resource: "*", effect: "deny" },
+        ],
+        snapshots: false,
+      },
+      OPENCODE_DISABLE_PROJECT_CONFIG: "1",
+      OPENCODE_DISABLE_CLAUDE_CODE: "1",
+    },
+  }),
+};
+
+const parsed = (value: string): unknown => (value.startsWith("{") ? JSON.parse(value) : value);
 
 for (const agent of ALL) {
   const name = AGENTS[agent];
@@ -207,84 +418,23 @@ for (const agent of ALL) {
     expect(await run.exited).toBe(0);
 
     const [call] = f.calls();
-    const value = (flag: string) => call.args[call.args.indexOf(flag) + 1];
-    expect(value("--model")).toBe("some-model");
-    expect(call.args.join(" ")).not.toMatch(/bypass|danger|workspace-write|approve-for-me|accept-?edits|--trust|yolo|(?<!dis)allowed-?tools/i);
-    if (agent === "codex") {
-      expect(call.args[0]).toBe("exec");
-      expect(call.args.at(-1)).toBe("-");
-      expect(value("--sandbox")).toBe("read-only");
-      expect(value("-c")).toBe('approval_policy="never"');
-      expect(call.args).toContain("--ephemeral");
-      expect(call.args).toContain("--ignore-rules");
-    }
-    if (agent === "claude") {
-      for (const flag of ["-p", "--restricted", "--safe-mode", "--strict-mcp-config", "--no-session-persistence"]) expect(call.args).toContain(flag);
-      expect(value("--tools")).toBe("Read,Grep,Glob");
-      expect(value("--permission-mode")).toBe("dontAsk");
-      expect(value("--output-format")).toBe("json");
-      expect(call.args.filter((a: string) => a === "--add-dir")).toHaveLength(1);
-      expect(value("--add-dir")).toBe(call.work);
-    }
-    if (agent === "grok") {
-      expect(call.args).not.toContain("--json-schema");
-      expect(value("--output-format")).toBe("streaming-messages-json");
-      for (const flag of ["-p", "--disable-web-search", "--no-memory", "--no-subagents"]) expect(call.args).toContain(flag);
-      expect(value("--tools")).toBe("read_file,grep,list_dir");
-      expect(value("--disallowed-tools")).toBe("search_tool,use_tool");
-      expect(value("--permission-mode")).toBe("dontAsk");
-      expect(value("--sandbox")).toBe("read-only");
-      expect(call.env.GROK_FOLDER_TRUST).toBe("1");
-      for (const variable of ["GROK_CLAUDE_HOOKS_ENABLED", "GROK_CURSOR_MCPS_ENABLED", "GROK_CODEX_SKILLS_ENABLED"]) expect(call.env[variable]).toBe("false");
-    }
-    if (agent === "pi") {
-      for (const flag of ["-p", "--no-session", "--no-extensions", "--no-mcp", "--no-skills", "--no-prompt-templates", "--no-context-files", "--no-approve"]) expect(call.args).toContain(flag);
-      expect(value("--tools")).toBe("read,grep,find,ls");
-    }
-    if (agent === "omp") {
-      for (const flag of ["-p", "--no-session", "--no-tools", "--no-extensions", "--no-skills", "--no-rules", "--no-context-files", "--no-lsp"]) expect(call.args).toContain(flag);
-      expect(value("--tools")).toBe("read,grep,glob");
-      expect(value("--approval-mode")).toBe("always-ask");
-      expect(call.config.fetch.enabled).toBe(false);
-      const { enabled, rules: [rule] } = call.config.toolInterceptor;
-      expect(enabled).toBe(true);
-      expect(rule.tools).toEqual(["read", "grep", "glob"]);
-      for (const address of ["ssh://host/etc/hosts", "issue://1", "local:/x"]) expect(address).toMatch(new RegExp(rule.pattern));
-      expect(call.work).not.toMatch(new RegExp(rule.pattern));
-    }
-    if (agent === "agy") {
-      for (const flag of ["-p", "--no-server", "--disable-slash-commands"]) expect(call.args).toContain(flag);
-      // It would run the hooks and MCP servers of a repository that is its workspace.
-      expect(call.args).not.toContain("--add-dir");
-      expect(value("--agent")).toBe("dyk");
-      expect(call.definition).toContain("tools: [read_file, grep_search, list_dir, finish]");
-      const { permissions, allowNonWorkspaceAccess } = JSON.parse(value("--settings"));
-      expect(permissions.allow).toEqual([`read_file(${realpathSync(f.repo)})`]);
-      for (const rule of ["command(*)", "write_file(*)", "mcp(*)", "read_url(*)", "execute_url(*)"]) expect(permissions.deny).toContain(rule);
-      expect(allowNonWorkspaceAccess).toBe(false);
-    }
-    if (agent === "opencode") {
-      expect(call.args[0]).toBe("run");
-      expect(call.args).toContain("--standalone");
-      expect(value("--agent")).toBe("dyk");
-      expect(call.env.OPENCODE_DISABLE_PROJECT_CONFIG).toBe("1");
-      expect(call.env.OPENCODE_DISABLE_CLAUDE_CODE).toBe("1");
-      // Without a configured model, OpenCode takes that of the person's last session, which is in their database.
-      expect(call.env.OPENCODE_DB).toBe(f.env.OPENCODE_DB);
-      const { agents, policies } = JSON.parse(call.env.OPENCODE_CONFIG_CONTENT);
-      const { permissions } = agents.dyk;
-      expect(permissions[0]).toEqual({ action: "*", resource: "*", effect: "deny" });
-      expect(permissions.filter((rule: { effect: string }) => rule.effect === "allow").map((rule: { action: string }) => rule.action)).toEqual(["read", "grep", "glob", "external_directory"]);
-      expect(policies.map((policy: { action: string; effect: string }) => `${policy.effect} ${policy.action}`)).toEqual(["deny mcp.use", "deny skill.use", "deny plugin.use"]);
-    }
-    expect(call.cwd).toBe(realpathSync(agent === "agy" ? f.tmp : f.repo) + (agent === "agy" ? call.work.slice(call.work.lastIndexOf("/")) : ""));
-    expect(call.cwd).toEndWith(call.env.PWD);
+    const repo = realpathSync(f.repo);
+    const realWork = join(realpathSync(f.tmp), basename(call.work));
+    const { args, env = {}, files = {} } = CONFINEMENT[agent](repo, agent === "opencode" ? realWork : call.work);
+    expect(call.args.map(parsed)).toEqual(args);
+    expect({ schema: call.schema, config: call.config, definition: call.definition }).toEqual({ schema: undefined, config: undefined, definition: undefined, ...files });
+    // macOS adds this one to every process.
+    const variables = Object.entries(call.env as Record<string, string>).filter(([key]) => key !== "__CF_USER_TEXT_ENCODING");
+    expect(Object.fromEntries(variables.map(([key, value]) => [key, key in env ? parsed(value) : value]))).toEqual({
+      ...f.env,
+      ...env,
+      PWD: agent === "agy" ? call.work : repo,
+    });
+    expect(call.cwd).toBe(agent === "agy" ? realWork : repo);
     expect(call.commits.commits.map((c: { subject: string }) => c.subject)).toEqual(["second", "first"]);
     const second = call.changes[call.commits.head];
     expect(second).toContain("second");
     expect(second).toContain("+CHANGED-LINE");
-    // The prompt alone asks the others for JSON.
-    if (call.schema !== undefined || !["grok", "pi", "opencode"].includes(agent)) expect(call.schema.properties.questions.items.required).toEqual(["question", "answer", "distractors", "explanation", "commits"]);
     for (const part of ["## What to ask", "## Rules that always hold", "## quiz.json", "OWN-WISH", "Traditional Chinese", "as material", "/changes/<sha>.diff"]) expect(call.stdin).toContain(part);
     expect(call.stdin).not.toContain("didyouknow collect");
     expect(call.stdin).not.toContain("didyouknow serve");
@@ -293,7 +443,7 @@ for (const agent of ALL) {
     expect(run.out.stderr).toContain("last 7 days");
     expect(run.out.stderr).toContain(`Using ${name}.`);
     expect(existsSync(configPath(f))).toBe(false);
-    expect(run.out.stderr).toContain(`${name} is writing the quiz… 0s`);
+    expect(run.out.stderr).toMatch(new RegExp(`${name} is writing the quiz… \\d+s\n`));
     expect(run.out.stderr).not.toContain("SECRET");
     expect(readdirSync(f.tmp)).toEqual([]);
     const directory = join(f.state, "didyouknow", call.commits.root);
@@ -351,21 +501,154 @@ for (const agent of ALL) {
   test(`Ctrl-C stops ${name} and what it started, and leaves no file`, async () => {
     const f = fixture([{ hang: true }], [agent]);
     const run = start(f);
-    const pids = join(f.fake, "pids");
-    await until(() => existsSync(pids) && readFileSync(pids, "utf8").includes(" "));
+    const pids = await agentPids(f);
     run.child.kill("SIGINT");
     expect(await run.exited).toBe(130);
-    for (const pid of readFileSync(pids, "utf8").split(" ")) {
-      await until(() => {
-        try {
-          process.kill(Number(pid), 0);
-          return false;
-        } catch {
-          return true;
-        }
-      });
-    }
+    await until(() => pids.every(gone));
     expect(readdirSync(f.tmp)).toEqual([]);
+  });
+}
+
+for (const [title, signal, code, step] of [
+  ["SIGTERM", "SIGTERM", 143, { hang: true }],
+  ["SIGHUP", "SIGHUP", 129, { hang: true }],
+  ["Ctrl-C", "SIGINT", 130, { hang: true, stubborn: true }],
+] as const) {
+  test(`${title} stops an agent${"stubborn" in step ? " that ignores it" : ""} and what it started, and leaves no file`, async () => {
+    const f = fixture([step]);
+    const run = start(f);
+    const pids = await agentPids(f);
+    run.child.kill(signal);
+    expect(await run.exited).toBe(code);
+    await until(() => pids.every(gone));
+    expect(readdirSync(f.tmp)).toEqual([]);
+  });
+}
+
+test("a signal that arrives before the agent starts keeps it from starting", async () => {
+  const f = fixture();
+  rmSync(join(f.bin, "git"));
+  f.script("git", `#!/bin/sh\ncase " $* " in *" show "*) kill -TERM $PPID;; esac\nexec '${Bun.which("git")}' "$@"\n`);
+  const run = start(f);
+  expect(await run.exited).toBe(143);
+  expect(f.calls()).toEqual([]);
+  expect(readdirSync(f.tmp)).toEqual([]);
+});
+
+test("what an agent leaves running is stopped, and does not hold up the quiz", async () => {
+  const f = fixture([{ answer: good, leaves: true }]);
+  const run = start(f);
+  const url = await run.url;
+  const pids = await agentPids(f);
+  await until(() => pids.every(gone));
+  await answer(url);
+  expect(await run.exited).toBe(0);
+});
+
+const NO_MESSAGE = "it gave no error message";
+for (const [title, agent, step, message] of [
+  ["a failed turn", "codex", { lines: [{ type: "turn.failed", error: { message: "Usage limit" } }], stderr: "log noise", status: 1 }, "Usage limit"],
+  ["an error before a failed turn without a message", "codex", { lines: [{ type: "error", message: "Usage limit" }, { type: "turn.failed" }, { type: "item.completed", message: "Reading." }], status: 1 }, "Usage limit"],
+  ["a denied action and no answer", "agy", { lines: [{ event: "result", result: { status: "SUCCESS", denied_actions: ["command(ls)"] } }], stderr: "Denied: command(ls)", status: 0 }, "Denied: command(ls)"],
+  ["a result with only a subtype", "claude", { lines: [{ type: "result", is_error: true, subtype: "error_max_turns" }], status: 1 }, "error_max_turns"],
+  ["a result with only a subtype", "grok", { lines: [{ type: "result", is_error: true, subtype: "error_max_turns", errors: [] }], status: 0 }, "error_max_turns"],
+  ["a result without a reason", "claude", { lines: [{ type: "result", is_error: true }], status: 1 }, NO_MESSAGE],
+  ...ALL.flatMap((each) => [
+    ["only stderr", each, { lines: [], stderr: "Not logged in", status: 1 }, "Not logged in"] as const,
+    ["nothing at all", each, { lines: [], status: 1 }, NO_MESSAGE] as const,
+  ]),
+] as const) {
+  test(`when ${AGENTS[agent]} fails with ${title}, dyk says ${message}`, async () => {
+    const f = fixture([step], [agent]);
+    const run = start(f);
+    expect(await run.exited).toBe(1);
+    expect(run.out.stderr).toEndWith(`${AGENTS[agent]} failed (${step.status}): ${message}\n`);
+    expect(f.calls()).toHaveLength(1);
+  });
+}
+
+for (const [agent, message] of [["claude", "the answer has no structured_output"], ["grok", "JSON"]] as const) {
+  test(`${AGENTS[agent]} ending well without an answer is asked again`, async () => {
+    const f = fixture([{ lines: [], status: 0 }, { answer: good }], [agent]);
+    const run = start(f);
+    await answer(await run.url);
+    expect(await run.exited).toBe(0);
+    expect(run.out.stderr).toMatch(new RegExp(`so ${AGENTS[agent]} tries again: .*${message}`));
+  });
+}
+
+test("an answer of Antigravity CLI counts even when an action was denied on the way", async () => {
+  const f = fixture(undefined, ["agy"]);
+  const structured_output = JSON.parse(good.replaceAll("SHA", f.git("rev-parse", "HEAD")));
+  writeFileSync(join(f.fake, "plan.json"), JSON.stringify([{ lines: [{ event: "result", result: { status: "SUCCESS", structured_output, denied_actions: ["command(ls)"] } }], status: 0 }]));
+  const run = start(f);
+  await answer(await run.url);
+  expect(await run.exited).toBe(0);
+});
+
+test("an agent that cannot be started is an error, and leaves no file", async () => {
+  const f = fixture();
+  f.script("codex", "#!/nowhere/interpreter\n");
+  const run = start(f);
+  expect(await run.exited).toBe(1);
+  expect(run.out.stderr).toContain("ENOENT");
+  expect(readdirSync(f.tmp)).toEqual([]);
+});
+
+test("the commands git is configured to run for a diff or a signature are not run, and the diffs are plain", async () => {
+  const f = fixture();
+  const ran = join(f.root, "ran");
+  f.script("diff-command", `#!/bin/sh\necho "$0" >> '${ran}'\n`);
+  f.script("gpg", `#!/bin/sh
+case "$*" in
+  *--verify*) echo "$0" >> '${ran}' ;;
+  *) cat > /dev/null; printf '\\n[GNUPG:] SIG_CREATED \\n' >&2; printf -- '-----BEGIN PGP SIGNATURE-----\\n\\nx\\n-----END PGP SIGNATURE-----\\n' ;;
+esac
+`);
+  const command = join(f.bin, "diff-command");
+  for (const [key, value] of [["diff.custom.textconv", command], ["diff.custom.command", command], ["diff.external", command], ["gpg.program", join(f.bin, "gpg")], ["log.showSignature", "true"], ["color.ui", "always"]] as const) f.git("config", key, value);
+  writeFileSync(join(f.repo, ".gitattributes"), "*.js diff=custom\n");
+  writeFileSync(join(f.repo, "購物車.js"), "CHANGED-LINE\n");
+  f.git("add", ".");
+  f.git("commit", "-q", "-S", "-m", "second");
+  expect(f.git("cat-file", "commit", "HEAD")).toContain("gpgsig");
+  const run = start(f);
+  await answer(await run.url);
+  expect(await run.exited).toBe(0);
+  const [call] = f.calls();
+  const diff = call.changes[call.commits.head];
+  expect(diff).toContain("\n+++ b/購物車.js\n");
+  expect(diff).toContain("\n+CHANGED-LINE\n");
+  expect(existsSync(ran)).toBe(false);
+});
+
+test("a bare repository is quizzed on from its own folder", async () => {
+  const f = fixture();
+  const bare = join(f.root, "bare");
+  execFileSync("git", ["clone", "-q", "--bare", f.repo, bare]);
+  const run = start(f, [bare]);
+  await answer(await run.url);
+  expect(await run.exited).toBe(0);
+  expect(f.calls()[0].cwd).toBe(realpathSync(bare));
+});
+
+test("without a command that opens a browser, the quiz is still served", async () => {
+  const f = fixture();
+  for (const name of ["open", "xdg-open"]) rmSync(join(f.bin, name));
+  const run = start(f);
+  expect((await answer(await run.url)).status).toBe(204);
+  expect(await run.exited).toBe(0);
+  expect(run.out.stderr).not.toContain("ENOENT");
+});
+
+for (const [args, code, stream] of [[["--help"], 0, "stdout"], [["-h"], 0, "stdout"], [[".", "."], 1, "stderr"]] as const) {
+  test(`dyk ${args.join(" ")} prints the usage on ${stream} and runs nothing`, async () => {
+    const f = fixture();
+    const run = start(f, [...args]);
+    expect(await run.exited).toBe(code);
+    expect(run.out[stream]).toStartWith("Usage: dyk [repo]");
+    expect(run.out[stream === "stdout" ? "stderr" : "stdout"]).toBe("");
+    expect(f.calls()).toEqual([]);
   });
 }
 
@@ -400,12 +683,15 @@ test("with every agent installed, the question lists them all", async () => {
 });
 
 test("Claude Code gets the person's default model and nothing else of their settings", async () => {
-  const f = fixture([{ answer: good }, { answer: good }], ["claude"]);
-  for (const [settings, passed] of [
-    [{ model: "my-model", hooks: { Stop: [] } }, ['{"model":"my-model"}']],
-    [{ hooks: { Stop: [] } }, []],
+  const f = fixture([{ answer: good }, { answer: good }, { answer: good }], ["claude"]);
+  mkdirSync(join(f.home, ".claude"));
+  for (const [directory, settings, passed] of [
+    [f.config, { model: "my-model", hooks: { Stop: [] } }, ['{"model":"my-model"}']],
+    [f.config, { hooks: { Stop: [] } }, []],
+    [join(f.home, ".claude"), { model: "home-model" }, ['{"model":"home-model"}']],
   ] as const) {
-    writeFileSync(join(f.config, "settings.json"), JSON.stringify(settings));
+    writeFileSync(join(directory, "settings.json"), JSON.stringify(settings));
+    if (directory !== f.config) delete f.env.CLAUDE_CONFIG_DIR;
     const run = start(f, ["--since", "7d"]);
     await answer(await run.url);
     expect(await run.exited).toBe(0);
@@ -469,10 +755,10 @@ for (const [key, input, code] of [["Ctrl-C", "\x03", 130], ["the end of input", 
 test("a second signal while dyk stops, as from a closing terminal, does not keep it from cleaning up", async () => {
   const f = fixture([{ hang: true }]);
   const run = onTerminal(f);
-  await until(() => existsSync(join(f.fake, "pids")));
+  const pids = await agentPids(f);
   await run.interruptAndClose();
   expect(readdirSync(f.tmp)).toEqual([]);
-  for (const pid of readFileSync(join(f.fake, "pids"), "utf8").split(" ")) expect(() => process.kill(Number(pid), 0)).toThrow();
+  await until(() => pids.every(gone));
 });
 
 test("--agent neither asks for, uses nor changes the saved default", async () => {
@@ -576,15 +862,42 @@ test("an unsupported agent, a missing one and none at all are errors", async () 
   const none = start(f);
   expect(await none.exited).toBe(1);
   expect(none.out.stderr).toContain("Codex (codex), Claude Code (claude)");
+
+  delete f.env.PATH;
+  const pathless = start(f);
+  expect(await pathless.exited).toBe(1);
+  expect(pathless.out.stderr).toContain("No supported agent is installed");
   expect(f.calls()).toEqual([]);
+});
+
+const REPLIES = [
+  ["y", "y\r", true],
+  ["Enter", "\r", false],
+  ["YES", "YES\r", true],
+  ["n", "n\r", false],
+  ["no", "no\r", false],
+  ["yesterday", "yesterday\r", false],
+  ["the end of input", "\x04", false],
+] as const;
+
+test("a shared prompt that cannot be used is reported and left out", async () => {
+  const f = fixture();
+  f.share("SHARED-TEXT\u{200B}");
+  const run = start(f);
+  await answer(await run.url);
+  expect(await run.exited).toBe(0);
+  expect(run.out.stderr).toContain("prompt.md is not used: it holds an invisible character, U+200B.");
+  expect(f.calls()[0].stdin).not.toContain("SHARED-TEXT");
 });
 
 for (const agent of ALL) {
   const name = AGENTS[agent];
 
   test(`without a terminal ${name} gets no unapproved shared prompt, and gets an approved one`, async () => {
-    const f = fixture([{ answer: good }, { answer: good }], [agent]);
+    const f = fixture([{ answer: good }, { answer: bad }, { answer: good }], [agent]);
     f.share("SHARED-TEXT");
+    mkdirSync(join(f.config, "didyouknow"));
+    writeFileSync(join(f.config, "didyouknow", "prompt.md"), "OWN-WISH");
     const run = start(f);
     await answer(await run.url);
     await run.exited;
@@ -597,38 +910,26 @@ for (const agent of ALL) {
     const approved = start(f, ["--since", "7d"]);
     await answer(await approved.url);
     await approved.exited;
-    expect(f.calls()[1].stdin).toEndWith("\nSHARED-TEXT\n");
+    expect(f.calls()).toHaveLength(3);
+    // It claims everything after it.
+    for (const { stdin } of f.calls().slice(1)) {
+      expect(stdin).toContain("OWN-WISH");
+      expect(stdin).toEndWith("\nSHARED-TEXT\n");
+    }
   });
 
-  for (const [reply, used] of [["y", true], ["", false]] as const) {
-    test(`in a terminal dyk with ${name} shows the shared prompt and ${used ? "yes approves it" : "no goes on without it"}`, async () => {
+  for (const [key, input, used] of agent === "codex" ? REPLIES : REPLIES.slice(0, 2)) {
+    test(`in a terminal dyk with ${name} shows the shared prompt, and ${key} ${used ? "approves it" : "goes on without it"}`, async () => {
       const f = fixture([{ answer: good }], [agent]);
       f.share("SHARED-LINE-1\nSHARED-LINE-2");
-      let screen = "";
-      let replied = false;
-      let answered = false;
-      const child = Bun.spawn([runtime, dyk], {
-        cwd: f.repo,
-        env: f.env,
-        terminal: {
-          data(terminal, data) {
-            screen += new TextDecoder().decode(data);
-            if (!replied && screen.includes("[y/N]")) {
-              replied = true;
-              expect(f.calls()).toEqual([]);
-              terminal.write(reply + "\r");
-            }
-            const url = /http:\/\/127\.0\.0\.1:\d+\/[0-9a-f-]{36}/.exec(screen)?.[0];
-            if (!answered && url) {
-              answered = true;
-              void answer(url);
-            }
-          },
-        },
-      });
-      expect(await child.exited).toBe(0);
-      child.terminal!.close();
-      expect(screen).toContain("SHARED-LINE-2");
+      const run = onTerminal(f);
+      await run.shows("[y/N]");
+      expect(run.screen()).toContain("SHARED-LINE-2");
+      expect(f.calls()).toEqual([]);
+      run.type(input);
+      await until(() => run.url() !== undefined);
+      expect((await answer(run.url()!)).status).toBe(204);
+      expect(await run.exited()).toBe(0);
       expect(f.calls()[0].stdin.includes("SHARED-LINE-2")).toBe(used);
       expect(existsSync(join(f.state, "didyouknow", "approved"))).toBe(used);
     });
