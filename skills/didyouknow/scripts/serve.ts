@@ -46,11 +46,11 @@ function earlierQuizzes(directory: string): EarlierQuiz[] {
     try {
       const { startedAt, questions } = JSON.parse(readFileSync(path, "utf8"));
       const valid = text(startedAt) && !Number.isNaN(Date.parse(startedAt)) && Array.isArray(questions) && questions.every((q) =>
-        text(q?.question) && text(q.answer) && (q.chosen === null || text(q.chosen)) && (q.correct === null || typeof q.correct === "boolean") &&
+        text(q?.question) && text(q.answer) && (q.chosen === null || text(q.chosen)) && (q.correct === null || typeof q.correct === "boolean") && (q.disputed === undefined || typeof q.disputed === "boolean") &&
         (q.explanation === undefined || text(q.explanation)) && (q.distractors === undefined || (Array.isArray(q.distractors) && q.distractors.every(text))));
       if (!valid) throw new Error("not a quiz record");
       const answered = questions.filter((q: { correct: boolean | null }) => q.correct !== null)
-        .map(({ question, answer, chosen, correct, explanation, distractors }: EarlierQuiz["questions"][number]) => ({ question, answer, chosen, correct, explanation, distractors }));
+        .map(({ question, answer, chosen, correct, disputed, explanation, distractors }: EarlierQuiz["questions"][number]) => ({ question, answer, chosen, correct, disputed, explanation, distractors }));
       return answered.length === 0 ? [] : [{ startedAt, total: questions.length, questions: answered }];
     } catch (error) {
       leaveOut(path, error);
@@ -83,6 +83,8 @@ export async function serve(collection: Collection, input: unknown, stateDir: st
       answer: q.answer,
       chosen: null as string | null,
       correct: null as boolean | null,
+      /** The person says the question is wrong, so it does not count. chosen and correct stay as they were. */
+      disputed: undefined as true | undefined,
       explanation: q.explanation,
       distractors: q.distractors,
       commits: q.commits.map((c) => c.sha),
@@ -106,12 +108,36 @@ export async function serve(collection: Collection, input: unknown, stateDir: st
     renameSync(temporary, path);
   }
 
+  function saved(): [status: number, text?: string] {
+    try {
+      save();
+    } catch (error) {
+      console.error(`Cannot save ${path}: ${(error as Error).message}`);
+      return [500, "Not saved"];
+    }
+    return [204];
+  }
+
   async function answer(request: IncomingMessage): Promise<[status: number, text?: string]> {
     const body = await readBody(request);
     if (body === undefined) return [413, "Too large"];
+    if (body?.leave === true) {
+      if (record.finishedAt !== null) {
+        clearTimeout(idle);
+        // Graceful: this response is still sent.
+        server.close();
+      }
+      return [204];
+    }
     const index: unknown = body?.index;
     const option: unknown = body?.option;
     const q = typeof index === "number" ? questions[index] : undefined;
+    if (q && typeof body.disputed === "boolean") {
+      const entry = record.questions[index as number]!;
+      if (entry.correct === null) return [400, "Not answered yet"];
+      entry.disputed = body.disputed || undefined;
+      return saved();
+    }
     // null is 我不知道.
     if (!q || (option !== null && (typeof option !== "string" || ![q.answer, ...q.distractors].includes(option)))) return [400, "Invalid answer"];
     const entry = record.questions[index as number]!;
@@ -120,18 +146,7 @@ export async function serve(collection: Collection, input: unknown, stateDir: st
     entry.chosen = option;
     entry.correct = option === q.answer;
     if (record.questions.every((e) => e.correct !== null)) record.finishedAt ??= new Date().toISOString();
-    try {
-      save();
-    } catch (error) {
-      console.error(`Cannot save ${path}: ${(error as Error).message}`);
-      return [500, "Not saved"];
-    }
-    if (record.finishedAt !== null) {
-      clearTimeout(idle);
-      // Graceful: this response is still sent.
-      server.close();
-    }
-    return [204];
+    return saved();
   }
 
   const secret = `/${crypto.randomUUID()}`;

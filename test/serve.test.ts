@@ -82,6 +82,12 @@ const start = (state: string) => started(cli, ["serve", ...inputs()], envFor(sta
 const post = (url: string, body: unknown, headers: Record<string, string> = {}) =>
   fetch(url, { method: "POST", headers: { origin: new URL(url).origin, ...headers }, body: typeof body === "string" ? body : JSON.stringify(body) });
 
+/** Closes the page, and returns the exit code of the server. */
+async function leave(url: string, exited: Promise<number | null>) {
+  expect((await post(url, { leave: true })).status).toBe(204);
+  return exited;
+}
+
 // fetch does not let a caller set Host.
 const statusWithHost = (url: string, host: string) =>
   new Promise<number>((resolve, reject) => request(url, { headers: { host } }, (response) => resolve(response.resume().statusCode!)).on("error", reject).end());
@@ -117,7 +123,7 @@ test("collect reports head and root, picking the smallest root, and null for a s
   await expect(serve(collected, shallowQuiz, stateDir())).rejects.toThrow(/shallow.*render/);
 });
 
-test("the CLI prints one URL, records each answer as it arrives, and exits once the quiz is finished", async () => {
+test("the CLI prints one URL, records each answer as it arrives, and exits once the quiz is finished and its page closed", async () => {
   const state = stateDir();
   const { url, exited, stdout } = await start(state);
   expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/[0-9a-f-]{36}$/);
@@ -140,7 +146,7 @@ test("the CLI prints one URL, records each answer as it arrives, and exits once 
   });
 
   expect((await post(url, { index: 1, option: "right" })).status).toBe(204);
-  expect(await exited).toBe(0);
+  expect(await leave(url, exited)).toBe(0);
   const record = read(state);
   expect(record.finishedAt >= record.startedAt).toBe(true);
   expect(record.questions[1]).toMatchObject({ chosen: "right", correct: true });
@@ -202,9 +208,9 @@ test("a request is refused unless it comes from the served page, with a method a
   expect((await post(url, good)).status).toBe(204);
   expect((await post(url, { index: 0, option: "wrong" })).status).toBe(409);
   expect(read(state).questions[0].chosen).toBe("right");
-  // Finished, so that the server ends by itself: a killed process reports no coverage.
+  // Finished and left, so that the server ends by itself: a killed process reports no coverage.
   expect((await post(url, { index: 1, option: "right" })).status).toBe(204);
-  expect(await exited).toBe(0);
+  expect(await leave(url, exited)).toBe(0);
 });
 
 const lan = Object.values(networkInterfaces()).flat().find((i) => i?.family === "IPv4" && !i.internal)?.address;
@@ -237,6 +243,27 @@ test("我不知道 is an answer that counts as not known, and it stands like any
   expect(record.questions).toMatchObject([{ chosen: "right", correct: true }, { chosen: null, correct: false }]);
 });
 
+test("an answered question can be marked as wrong and unmarked, also after the last answer, and the answer stays", async () => {
+  const state = stateDir();
+  const { url, exited } = await start(state);
+  expect((await post(url, { index: 0, disputed: true })).status).toBe(400);
+  expect((await post(url, { index: 0, option: "wrong" })).status).toBe(204);
+  expect((await post(url, { index: 0, disputed: "yes" })).status).toBe(400);
+  // Leaving an unfinished quiz, as a reload does, keeps the server.
+  expect((await post(url, { leave: true })).status).toBe(204);
+  expect((await post(url, { index: 1, option: "right" })).status).toBe(204);
+
+  for (const index of [0, 1]) expect((await post(url, { index, disputed: true })).status).toBe(204);
+  expect((await post(url, { index: 1, disputed: false })).status).toBe(204);
+  expect(await leave(url, exited)).toBe(0);
+  const { questions } = read(state);
+  expect(questions[0]).toMatchObject({ chosen: "wrong", correct: false, disputed: true });
+  expect(questions[1]).not.toHaveProperty("disputed");
+
+  const next = await (await fetch((await start(state)).url)).text();
+  expect(dataIn(next).history[0].questions).toMatchObject([{ correct: false, disputed: true }, { correct: true }]);
+});
+
 test("a chosen option is not replaced by 我不知道, and a quiz of skips still finishes", async () => {
   const state = stateDir();
   const { url, exited } = await start(state);
@@ -244,7 +271,7 @@ test("a chosen option is not replaced by 我不知道, and a quiz of skips still
   expect((await post(url, { index: 0, option: null })).status).toBe(409);
   expect((await post(url, { index: 1, option: null })).status).toBe(204);
   expect(read(state).finishedAt).not.toBeNull();
-  expect(await exited).toBe(0);
+  expect(await leave(url, exited)).toBe(0);
   await expect(fetch(url)).rejects.toThrow();
 });
 
@@ -256,7 +283,7 @@ test("a failed save is reported to the page, and the next one saves both answers
   chmodSync(recordsIn(state), 0o700);
   expect(records(state)).toEqual([]);
   expect((await post(url, { index: 1, option: "wrong" })).status).toBe(204);
-  expect(await exited).toBe(0);
+  expect(await leave(url, exited)).toBe(0);
   expect(read(state).questions).toMatchObject([{ chosen: "right", correct: true }, { chosen: "wrong", correct: false }]);
   expect(stderr()).toContain(`Cannot save ${records(state)[0]}`);
 });
@@ -365,7 +392,7 @@ test("a record that is broken or not one is left out and named on stderr, and th
   const { url, exited, stderr } = await start(state);
   expect(dataIn(await (await fetch(url)).text()).history).toMatchObject([{ questions: [{ question: "good" }] }]);
   for (const index of [0, 1]) expect((await post(url, { index, option: "right" })).status).toBe(204);
-  expect(await exited).toBe(0);
+  expect(await leave(url, exited)).toBe(0);
   for (const path of [...broken, folder]) expect(stderr()).toContain(path);
   expect(stderr()).not.toContain("good.json");
 });
@@ -378,7 +405,7 @@ test("a records folder that cannot be listed leaves the history empty, is named 
     const { url, exited, stderr } = await start(state);
     expect(dataIn(await (await fetch(url)).text()).history).toEqual([]);
     for (const index of [0, 1]) expect((await post(url, { index, option: "right" })).status).toBe(204);
-    expect(await exited).toBe(0);
+    expect(await leave(url, exited)).toBe(0);
     expect(stderr()).toContain(`Cannot read ${recordsIn(state)}`);
   } finally {
     chmodSync(recordsIn(state), 0o700);

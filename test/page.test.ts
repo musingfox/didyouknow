@@ -175,6 +175,58 @@ test("a right answer, a wrong answer and 我不知道 are shown and recorded as 
   expect(recorded().finishedAt).not.toBeNull();
 });
 
+test("a question marked as wrong counts for nothing, in this result and in later ones, until it is unmarked", async () => {
+  const { url, recorded, exited } = await served(quizOf(3), {
+    earlier: [{ startedAt: "2020-01-15T12:00:00.000Z", questions: [{ question: "old", answer: "right", chosen: "wrong", correct: false, disputed: true }, { question: "known", answer: "right", chosen: "right", correct: true }] }],
+  });
+  await visit(url, async (page) => {
+    for (const choice of ["right", "wrong", "wrong"]) {
+      await page.answer(choice);
+      if (choice === "wrong") await page.click(".btn", "這題有問題");
+      await page.press("Enter");
+    }
+    expect(await page.shown(".tally h1, .tally .legend li")).toEqual(["1 件事裡，你知道 1 件", "知道 1 題", "不知道 0 題", "答錯 0 題", "有問題 2 題"]);
+    expect(await page.names(".tally .split")).toEqual(["答對率 100%"]);
+    expect(await page.shown(".back")).toEqual(["知道 question 1", "有問題 question 2", "有問題 question 3"]);
+    expect(await page.shown(".visit b")).toEqual(["100%", "100%"]);
+
+    await page.click(".back", "question 3");
+    expect(await page.shown(".verdict")).toEqual(["你標記了這題有問題，不計分"]);
+    await page.click(".btn", "取消標記");
+    expect(await page.shown(".verdict")).toEqual(["和你想的不一樣"]);
+    await page.press("Enter");
+    expect(await page.shown(".tally h1")).toEqual(["2 件事裡，你知道 1 件"]);
+    await eventually(() => expect(recorded().questions.map((q: { disputed?: boolean }) => q.disputed)).toEqual([undefined, true, undefined]));
+
+    await page.click(".visit", "100%");
+    expect(await page.shown("h1, .change .verdict")).toEqual(["1 件事裡，你知道 1 件", "你標記了這題有問題，不計分", "你知道這件事"]);
+    await page.view.navigate("about:blank");
+  });
+  expect(await exited).toBe(0);
+});
+
+test("when every question is marked as wrong, the result is 0 of 0", async () => {
+  await visit(await offline(quizOf(1)), async (page) => {
+    await page.answer("right");
+    await page.click(".btn", "這題有問題");
+    await page.press("Enter");
+    expect(await page.shown(".tally h1")).toEqual(["0 件事裡，你知道 0 件"]);
+    await eventually(async () => expect(await page.shown(".percent")).toEqual(["0%"]));
+  });
+});
+
+test("the person is told when a mark was not saved", async () => {
+  const { url, server, exited } = await served(quizOf(2));
+  await visit(url, async (page) => {
+    await page.answer("right");
+    await eventually(async () => expect(await page.shown("[role=alert]")).toEqual([""]));
+    server.kill();
+    await exited;
+    await page.click(".btn", "這題有問題");
+    await eventually(async () => expect(await page.shown("[role=alert]")).toEqual(["第 1 題的標記沒有記錄下來。可以繼續作答。"]));
+  }, ["net::ERR_CONNECTION_REFUSED"]);
+});
+
 test("HTML in the quiz, the commits and the earlier quizzes is shown as text and runs nothing", async () => {
   const html = (name: string) => `<b>${name}</b> <!-- <script>ran()</script> <img src=x onerror=ran()>`;
   const repo = "<img src=x onerror=ran()>";

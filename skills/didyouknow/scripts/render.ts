@@ -6,7 +6,7 @@ export interface EarlierQuiz {
   startedAt: string;
   total: number;
   /** only the answered ones: the next quiz may ask the others again */
-  questions: { question: string; answer: string; chosen: string | null; correct: boolean; explanation?: string; distractors?: string[] }[];
+  questions: { question: string; answer: string; chosen: string | null; correct: boolean; disputed?: boolean; explanation?: string; distractors?: string[] }[];
 }
 
 /** With earlier quizzes, even none, the page is one that serve records; without, it is a file people share. */
