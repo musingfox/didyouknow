@@ -24,18 +24,16 @@ export interface Collection {
 const HOURS = { h: 1, d: 24, w: 168 };
 
 // git itself never rejects a date it cannot parse; it silently picks another one.
-export function parseSince(value: string, now = new Date()): Date {
-  const duration = /^(\d+)([hdw])$/.exec(value);
-  if (duration) {
-    const date = new Date(now.getTime() - Number(duration[1]) * HOURS[duration[2] as keyof typeof HOURS] * 3_600_000);
-    if (!Number.isNaN(date.getTime())) return date;
-  }
+export function parseSince(value: string, now = new Date()): Date | { revision: string } {
+  // At most 4 digits, because a short commit hash can be all digits up to a final d.
+  const duration = /^(\d{1,4})([hdw])$/.exec(value);
+  if (duration) return new Date(now.getTime() - Number(duration[1]) * HOURS[duration[2] as keyof typeof HOURS] * 3_600_000);
   const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   if (day) {
     const date = new Date(Number(day[1]), Number(day[2]) - 1, Number(day[3]));
     if (date.getMonth() === Number(day[2]) - 1 && date.getDate() === Number(day[3])) return date;
   }
-  throw new Error(`--since must look like 12h, 7d, 2w or 2026-01-31, got "${value}"`);
+  return { revision: value };
 }
 
 /** null in a shallow clone. Histories with several roots need one that every clone agrees on. */
@@ -44,8 +42,8 @@ export function rootCommit(git: (...args: string[]) => string, head: string) {
   return git("rev-list", "--max-parents=0", head).trim().split("\n").sort()[0]!;
 }
 
-/** A date, or the directory of quiz records to continue from. */
-export function collect(repoPath: string, from: Date | { stateDir: string }): Collection {
+/** A date, a tag or commit, or the directory of quiz records to continue from. */
+export function collect(repoPath: string, from: Date | { revision: string } | { stateDir: string }): Collection {
   const until = new Date();
   const git = (...args: string[]) =>
     execFileSync("git", ["-C", repoPath, ...args], { encoding: "utf8", maxBuffer: 1024 ** 3, stdio: ["ignore", "pipe", "pipe"] });
@@ -61,6 +59,8 @@ export function collect(repoPath: string, from: Date | { stateDir: string }): Co
   };
   // Plain --since stops at the first older commit, which drops commits after a rebase or clock skew.
   const dated = (date: Date) => [`--since-as-filter=${date.toISOString()}`, head];
+  // --cherry-pick leaves out what a rebase, an amend or a backport only copied.
+  const after = (sha: string) => ["--cherry-pick", "--right-only", `${sha}...${head}`];
   const repo = resolve(repoPath);
 
   let since: Date;
@@ -71,17 +71,26 @@ export function collect(repoPath: string, from: Date | { stateDir: string }): Co
     since = from;
     revisions = dated(since);
     empty = `No commits in ${repo} since ${since.toISOString()}`;
+  } else if ("revision" in from) {
+    let start: string;
+    try {
+      start = git("rev-parse", "--verify", "--end-of-options", `${from.revision}^{commit}`).trim();
+    } catch (error) {
+      throw new Error(`--since takes 12h, 7d, 2w, a date such as 2026-01-31, or a tag or commit in ${repo}, got "${from.revision}"`, { cause: error });
+    }
+    since = new Date(git("log", "-1", "--no-show-signature", "--format=%cI", start).trim());
+    revisions = after(start);
+    empty = `No commits in ${repo} since ${from.revision}`;
   } else {
     const last = root === null ? undefined : lastFinishedQuiz(from.stateDir, root);
     if (last) {
       const day = new Date(last.startedAt).toLocaleDateString("sv-SE");
       since = new Date(last.until);
-      // --cherry-pick leaves out what a rebase or amend only rewrote.
-      revisions = exists(last.head) ? ["--cherry-pick", "--right-only", `${last.head}...${head}`] : dated(since);
+      revisions = exists(last.head) ? after(last.head) : dated(since);
       empty = `No new commits in ${repo} since the quiz of ${day}. Use --since to choose a period.`;
       note = `Covering what is new since the quiz of ${day}.`;
     } else {
-      since = parseSince("7d", until);
+      since = new Date(until.getTime() - 7 * HOURS.d * 3_600_000);
       revisions = dated(since);
       empty = `No finished quiz to start from, and no commits in ${repo} in the last 7 days. Use --since to choose a period.`;
       note = "No finished quiz to start from: covering the last 7 days.";

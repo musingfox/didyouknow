@@ -41,6 +41,7 @@ npx --prefix / dyk-quiz
 | `dyk` | 考上次完成測驗之後的新改動；第一次則考最近 7 天 |
 | `dyk ~/code/shop` | 改考另一個 repo |
 | `dyk --since 2w` | 指定期間：`12h`、`7d`、`2w`，或 `2026-01-31` 這樣的日期 |
+| `dyk --since v1.2.0` | 考某個 tag 或 commit 之後，到目前 checkout 的 commit 為止的改動 |
 | `dyk --agent claude` | 這次改用另一個 agent：`codex`、`claude`、`grok`、`pi`、`omp`、`agy` 或 `opencode` |
 | `dyk --model sonnet` | 改用該 agent 的另一個模型 |
 
