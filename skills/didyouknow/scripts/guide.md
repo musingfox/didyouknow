@@ -5,7 +5,8 @@ Write a quiz that shows them which behaviour and decisions they are unaware of.
 
 ## Steps
 
-1. Run `didyouknow collect <repo> > commits.json`, adding `--since` only when the person named a period.
+1. Run `didyouknow collect <repo> > commits.json`, adding `--since` only when the person named a period,
+   or a tag or commit to start after.
    Without it, collect takes what is new since their last finished quiz, or the last 7 days if there is
    none, and says which on stderr; tell the person. If it says nothing is new, tell them that and ask
    whether they want a period instead.

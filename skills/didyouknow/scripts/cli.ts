@@ -14,8 +14,8 @@ const USAGE = `Usage:
   didyouknow render <commits.json> <quiz.json>    print the quiz as a single HTML file
   didyouknow serve <commits.json> <quiz.json>     serve the quiz on this machine and record the answers
 
---since takes 12h, 7d, 2w or a date such as 2026-01-31. Without it, collect covers what is new since the
-last finished quiz of the repository, or the last 7 days if there is none.
+--since takes 12h, 7d, 2w, a date such as 2026-01-31, or a tag or commit, which is itself left out. Without it,
+collect covers what is new since the last finished quiz of the repository, or the last 7 days if there is none.
 
 To change what the quiz asks, write your own instructions in
 ${PROMPT_PATH}

@@ -62,12 +62,51 @@ test("collect returns only commits in range, with body and file stats", () => {
   });
 });
 
-test("since accepts durations and dates, and rejects anything else", () => {
+test("since accepts durations and dates, and takes anything else for a tag or commit", () => {
   const now = new Date("2026-01-10T12:00:00Z");
-  expect(parseSince("2w", now).toISOString()).toBe("2025-12-27T12:00:00.000Z");
-  expect(parseSince("12h", now).toISOString()).toBe("2026-01-10T00:00:00.000Z");
+  expect(parseSince("2w", now)).toEqual(new Date("2025-12-27T12:00:00.000Z"));
+  expect(parseSince("12h", now)).toEqual(new Date("2026-01-10T00:00:00.000Z"));
   expect(parseSince("2026-01-02", now)).toEqual(new Date(2026, 0, 2));
-  for (const bad of ["yesterday", "2026-02-31", "", "99999999999w"]) expect(() => parseSince(bad, now)).toThrow("--since");
+  for (const revision of ["v1.2.0", "1234567d", "2026-02-31"]) expect(parseSince(revision, now)).toEqual({ revision });
+});
+
+test("--since a tag or commit covers what came after it, whatever the dates", () => {
+  const h = history();
+  h.commit("first", new Date("2026-01-02T03:04:05Z"));
+  h.git("tag", "light");
+  h.git("tag", "-am", "release", "annotated");
+  h.commit("dated earlier", new Date("2025-12-01T00:00:00Z"));
+  h.commit("last", daysAgo(1));
+  const sha = execFileSync("git", ["-C", h.directory, "rev-parse", "light"], { encoding: "utf8" }).trim();
+  for (const start of ["light", "annotated", sha, sha.slice(0, 10)]) {
+    expect(h.collect("--since", start).map((c) => c.subject)).toEqual(["last", "dated earlier"]);
+  }
+  expect(collect(h.directory, { revision: "light" }).since).toBe("2026-01-02T03:04:05.000Z");
+  expect(() => collect(h.directory, { revision: "HEAD" })).toThrow("since HEAD");
+});
+
+test("--since a tag on a release branch leaves out what was backported to it", () => {
+  const h = history();
+  h.commit("base", daysAgo(5));
+  h.git("branch", "release");
+  h.commit("fix", daysAgo(4));
+  h.git("tag", "fix");
+  h.commit("feature", daysAgo(3));
+  h.git("checkout", "-q", "release");
+  h.commit("release notes", daysAgo(2));
+  h.git("cherry-pick", "fix");
+  h.git("tag", "v1");
+  h.git("checkout", "-q", "-");
+  expect(h.collect("--since", "v1").map((c) => c.subject)).toEqual(["feature"]);
+});
+
+test("--since refuses what is no period, date, tag or commit", () => {
+  for (const bad of ["yesterday", "2026-02-31", "", "99999999999w", "v1..v2", "--all", "--since=x"]) {
+    const result = spawnSync(cli, ["collect", repo, `--since=${bad}`], { encoding: "utf8" });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain(`a tag or commit in ${repo}, got "${bad}"`);
+  }
 });
 
 test("an empty range is an error", () => {

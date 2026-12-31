@@ -46,6 +46,7 @@ With Bun, use `bunx dyk-quiz`.
 | `dyk` | Quizzes you on what is new since your last finished quiz, or on the last 7 days the first time |
 | `dyk ~/code/shop` | Uses another repository |
 | `dyk --since 2w` | Covers a period: `12h`, `7d`, `2w` or a date such as `2026-01-31` |
+| `dyk --since v1.2.0` | Covers what came after a tag or commit, up to the commit you have checked out |
 | `dyk --agent claude` | Uses another agent this time: `codex`, `claude`, `grok`, `pi`, `omp`, `agy` or `opencode` |
 | `dyk --model sonnet` | Uses another model of that agent |
 
