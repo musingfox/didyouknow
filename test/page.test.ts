@@ -146,7 +146,9 @@ async function visit(url: string, act: (page: Page) => Promise<void>, failedRequ
   expect(requests).toContain(url);
   expect(requests.filter((to) => to !== url && !/^(data|blob):/.test(to))).toEqual([]);
   await eventually(() => expect(errors.length).toBeGreaterThanOrEqual(failedRequests.length));
-  expect(errors).toEqual(failedRequests.map((reason) => `Failed to load resource: ${reason}`));
+  // Chrome may retry the request a stopped server held open, and then reports what became of the retry.
+  const reported = errors.map((error) => (typeof error === "string" ? error.replace(/ERR_(EMPTY_RESPONSE|CONNECTION_RESET)/, "ERR_CONNECTION_REFUSED") : error));
+  expect(reported).toEqual(failedRequests.map((reason) => `Failed to load resource: ${reason}`));
 }
 
 test("a right answer, a wrong answer and 我不知道 are shown and recorded as three different things", async () => {
@@ -224,7 +226,7 @@ test("the person is told when a mark was not saved", async () => {
     await exited;
     await page.click(".btn", "這題有問題");
     await eventually(async () => expect(await page.shown("[role=alert]")).toEqual(["第 1 題的標記沒有記錄下來。可以繼續作答。"]));
-  }, ["net::ERR_EMPTY_RESPONSE", "net::ERR_CONNECTION_REFUSED"]);
+  }, ["net::ERR_CONNECTION_REFUSED", "net::ERR_CONNECTION_REFUSED"]);
 });
 
 test("HTML in the quiz, the commits and the earlier quizzes is shown as text and runs nothing", async () => {
@@ -325,7 +327,7 @@ test("the person is told which answers were not saved, and can go on", async () 
     await eventually(async () => expect(await page.shown("[role=alert]")).toEqual(["第 1、3 題的答案沒有記錄下來。可以繼續作答。"]));
     await page.press("Enter");
     expect(await page.shown(".tally h1")).toEqual(["3 件事裡，你知道 3 件"]);
-  }, ["the server responded with a status of 500 (Internal Server Error)", "net::ERR_EMPTY_RESPONSE", "net::ERR_CONNECTION_REFUSED"]);
+  }, ["the server responded with a status of 500 (Internal Server Error)", "net::ERR_CONNECTION_REFUSED", "net::ERR_CONNECTION_REFUSED"]);
 });
 
 test("the offline page works without a server and tries to save nothing", async () => {
