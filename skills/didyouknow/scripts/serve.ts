@@ -1,5 +1,5 @@
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { createServer, type IncomingMessage } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import type { Collection } from "./collect.ts";
@@ -108,6 +108,15 @@ export async function serve(collection: Collection, input: unknown, stateDir: st
     renameSync(temporary, path);
   }
 
+  /** Open pages. While there is one, the person can still mark a question after the last answer. */
+  let watching = 0;
+  function endWhenDone() {
+    if (record.finishedAt === null || watching > 0) return;
+    clearTimeout(idle);
+    // Graceful: a response under way is still sent.
+    server.close();
+  }
+
   function saved(): [status: number, text?: string] {
     try {
       save();
@@ -115,20 +124,21 @@ export async function serve(collection: Collection, input: unknown, stateDir: st
       console.error(`Cannot save ${path}: ${(error as Error).message}`);
       return [500, "Not saved"];
     }
+    endWhenDone();
     return [204];
   }
 
-  async function answer(request: IncomingMessage): Promise<[status: number, text?: string]> {
+  async function answer(request: IncomingMessage, response: ServerResponse): Promise<[status: number, text?: string]> {
     const body = await readBody(request);
-    if (body === undefined) return [413, "Too large"];
-    if (body?.leave === true) {
-      if (record.finishedAt !== null) {
-        clearTimeout(idle);
-        // Graceful: this response is still sent.
-        server.close();
-      }
+    if (body?.watch === true) {
+      // Answered never: the connection breaks when the page closes, however that happens.
+      watching++;
+      await new Promise((resolve) => response.on("close", resolve));
+      watching--;
+      endWhenDone();
       return [204];
     }
+    if (body === undefined) return [413, "Too large"];
     const index: unknown = body?.index;
     const option: unknown = body?.option;
     const q = typeof index === "number" ? questions[index] : undefined;
@@ -159,20 +169,20 @@ export async function serve(collection: Collection, input: unknown, stateDir: st
     }, idleMs);
   }
 
-  async function reply(request: IncomingMessage): Promise<[status: number, text?: string, type?: string]> {
+  async function reply(request: IncomingMessage, response: ServerResponse): Promise<[status: number, text?: string, type?: string]> {
     const { host, origin } = request.headers;
     const own = `127.0.0.1:${(server.address() as AddressInfo | null)?.port}`;
     const foreign = origin === undefined ? request.method !== "GET" : origin !== `http://${own}`;
     if (host !== own || foreign) return [403, "Forbidden"];
     if (request.url?.split("?")[0] !== secret) return [404, "Not found"];
     if (request.method === "GET") return [200, html, "text/html; charset=utf-8"];
-    if (request.method === "POST") return answer(request);
+    if (request.method === "POST") return answer(request, response);
     return [405, "Method not allowed"];
   }
 
   const server = createServer(async (request, response) => {
     postpone();
-    const [status, text, type = "text/plain; charset=utf-8"] = await reply(request);
+    const [status, text, type = "text/plain; charset=utf-8"] = await reply(request, response);
     // A connection kept open would keep the finished server running.
     response.writeHead(status, { "content-type": type, "cache-control": "no-store", connection: "close" }).end(text);
   });

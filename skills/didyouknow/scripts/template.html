@@ -449,8 +449,8 @@ async function save(index, change) {
   $("unsaved").replaceChildren(...[["option", "答案"], ["disputed", "標記"]].flatMap(([key, name]) =>
     (unsaved[key].size === 0 ? [] : [el("p", { textContent: `第 ${[...unsaved[key]].join("、")} 題的${name}沒有記錄下來。可以繼續作答。` })])));
 }
-// The server stays until then, so that the last question can be marked too.
-if (data.record) addEventListener("pagehide", () => navigator.sendBeacon(location.href, JSON.stringify({ leave: true })));
+// Stays open as long as the page, and the server with it, so that the last question can be marked too.
+if (data.record) fetch(location.href, { method: "POST", body: JSON.stringify({ watch: true }) }).catch(() => {});
 
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);

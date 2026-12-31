@@ -224,7 +224,7 @@ test("the person is told when a mark was not saved", async () => {
     await exited;
     await page.click(".btn", "這題有問題");
     await eventually(async () => expect(await page.shown("[role=alert]")).toEqual(["第 1 題的標記沒有記錄下來。可以繼續作答。"]));
-  }, ["net::ERR_CONNECTION_REFUSED"]);
+  }, ["net::ERR_EMPTY_RESPONSE", "net::ERR_CONNECTION_REFUSED"]);
 });
 
 test("HTML in the quiz, the commits and the earlier quizzes is shown as text and runs nothing", async () => {
@@ -325,7 +325,7 @@ test("the person is told which answers were not saved, and can go on", async () 
     await eventually(async () => expect(await page.shown("[role=alert]")).toEqual(["第 1、3 題的答案沒有記錄下來。可以繼續作答。"]));
     await page.press("Enter");
     expect(await page.shown(".tally h1")).toEqual(["3 件事裡，你知道 3 件"]);
-  }, ["the server responded with a status of 500 (Internal Server Error)", "net::ERR_CONNECTION_REFUSED"]);
+  }, ["the server responded with a status of 500 (Internal Server Error)", "net::ERR_EMPTY_RESPONSE", "net::ERR_CONNECTION_REFUSED"]);
 });
 
 test("the offline page works without a server and tries to save nothing", async () => {

@@ -219,13 +219,7 @@ function saveConfig(f: ReturnType<typeof fixture>, content: string) {
   writeFileSync(configPath(f), content);
 }
 
-const send = (url: string, body: unknown) => fetch(url, { method: "POST", headers: { origin: new URL(url).origin }, body: JSON.stringify(body) });
-/** Answers the only question and closes the page. */
-async function answer(url: string) {
-  const response = await send(url, { index: 0, option: "right" });
-  await send(url, { leave: true });
-  return response;
-}
+const answer = (url: string) => fetch(url, { method: "POST", headers: { origin: new URL(url).origin }, body: JSON.stringify({ index: 0, option: "right" }) });
 
 async function until(done: () => boolean) {
   for (const end = Date.now() + 60_000; !done() && Date.now() < end; ) await Bun.sleep(25);

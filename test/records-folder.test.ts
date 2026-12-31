@@ -48,7 +48,6 @@ async function takeQuiz({ home, repo, env, run }: ReturnType<typeof fixture>) {
     }));
   const page = await (await fetch(url)).text();
   await fetch(url, { method: "POST", headers: { origin: new URL(url).origin }, body: JSON.stringify({ index: 0, option: "right" }) });
-  await fetch(url, { method: "POST", headers: { origin: new URL(url).origin }, body: JSON.stringify({ leave: true }) });
   expect(await exited).toBe(0);
   return page;
 }
