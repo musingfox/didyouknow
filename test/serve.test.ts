@@ -294,7 +294,7 @@ test("a server nobody asks anything ends by itself once the idle time has passed
     import { readFileSync } from "node:fs";
     import { serve } from ${JSON.stringify(serveModule)};
     const [commits, quiz] = process.argv.slice(1, 3).map((path) => JSON.parse(readFileSync(path, "utf8")));
-    console.log(await serve(commits, quiz, process.argv[3], 100));
+    console.log(await serve(commits, quiz, process.argv[3], { idleMs: 100 }));
   `;
   const { url, exited } = await started("node", ["--input-type=module", "-e", script, ...inputs(), stateDir()], process.env);
   expect(await exited).toBe(0);
@@ -304,7 +304,7 @@ test("a server nobody asks anything ends by itself once the idle time has passed
 test("the idle time is counted from the last request", async () => {
   jest.useFakeTimers();
   try {
-    const url = await serve(collection, quiz, stateDir(), 1000);
+    const url = await serve(collection, quiz, stateDir(), { idleMs: 1000 });
     for (let i = 0; i < 3; i++) {
       jest.advanceTimersByTime(900);
       expect((await fetch(url)).status).toBe(200);

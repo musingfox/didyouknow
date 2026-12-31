@@ -76,7 +76,7 @@ name, the agent may make up a quiz of its own.
 
 - The agent sends the commits and diffs it reads to its own model provider.
 - The page runs on your computer, and uploads nothing. Your answers stay in `~/.local/state/didyouknow/`.
-- The agent can be wrong. When in doubt, check the commits a question cites. You can also mark a question 這題有問題, and it no longer counts.
+- The agent can be wrong. When in doubt, check the commits a question cites. If you disagree with an answer, press 我對答案有異議: `dyk` has the agent check it against the code, and a question found wrong no longer counts. The skill only records it.
 
 The [reference](https://github.com/musingfox/didyouknow/blob/main/docs/reference.md) covers what each agent is allowed to do, syncing your records, and
 what to do when something fails.
