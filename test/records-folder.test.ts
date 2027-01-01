@@ -36,7 +36,7 @@ async function takeQuiz({ home, repo, env, run }: ReturnType<typeof fixture>) {
   writeFileSync(commitsPath, collected.stdout);
   writeFileSync(quizPath, JSON.stringify({
     summary: [{ title: "T", detail: "D", commits: [head] }],
-    questions: [{ question: "Q", answer: "right", distractors: ["wrong"], explanation: "E", commits: [head] }],
+    questions: [{ question: "Q", answer: "right", distractors: ["wrong"], explanation: "E", area: "後端", module: "M", commits: [head] }],
   }));
   const child = spawn(cli, ["serve", commitsPath, quizPath], { env });
   const exited = new Promise((resolve) => child.on("exit", resolve));

@@ -47,7 +47,7 @@ afterAll(() => {
 
 const quizOf = (count: number) => ({
   summary: [{ title: "the change", detail: "the detail", commits: [sha] }],
-  questions: Array.from({ length: count }, (_, n) => ({ question: `question ${n + 1}`, answer: "right", distractors: ["wrong", "other"], explanation: `reason ${n + 1}`, commits: [sha] })),
+  questions: Array.from({ length: count }, (_, n) => ({ question: `question ${n + 1}`, answer: "right", distractors: ["wrong", "other"], explanation: `reason ${n + 1}`, area: "前端", module: "the page", commits: [sha] })),
 });
 
 async function offline(quiz: unknown) {
@@ -181,7 +181,7 @@ test("a right answer, a wrong answer and 我不知道 are shown and recorded as 
   ];
   await visit(url, async (page) => {
     for (const [n, { choice, button, verdict, options, word, record }] of answers.entries()) {
-      expect(await page.shown(".place, h1")).toEqual([`第 ${n + 1} 題，共 3 題`, `question ${n + 1}`]);
+      expect(await page.shown(".place, h1")).toEqual([`第 ${n + 1} 題，共 3 題，前端／the page`, `question ${n + 1}`]);
       await page.click(button, choice);
       expect(await page.shown(".verdict")).toEqual([verdict]);
       expect(await page.options()).toEqual(options);
@@ -311,9 +311,9 @@ test("HTML in the quiz, the commits and the earlier quizzes is shown as text and
   const repo = "<img src=x onerror=ran()>";
   const quiz = {
     summary: [{ title: html("title"), detail: html("detail"), commits: [sha] }],
-    questions: [{ question: html("question"), answer: html("answer"), distractors: [html("distractor")], explanation: html("explanation"), commits: [sha] }],
+    questions: [{ question: html("question"), answer: html("answer"), distractors: [html("distractor")], explanation: html("explanation"), area: "其他", module: html("module"), commits: [sha] }],
   };
-  const old = { question: html("old question"), answer: html("old answer"), chosen: html("old choice"), correct: false, explanation: html("old explanation"), distractors: [html("old distractor")] };
+  const old = { question: html("old question"), answer: html("old answer"), chosen: html("old choice"), correct: false, explanation: html("old explanation"), distractors: [html("old distractor")], area: html("old area"), module: html("old module") };
   const { url } = await served(quiz, {
     from: { ...collection, repo: `/work/${repo}`, commits: [{ ...collection.commits[0]!, subject: html("subject") }] },
     earlier: [{ startedAt: "2020-01-15T12:00:00.000Z", questions: [old, { ...old, chosen: old.answer, correct: true }] }],
@@ -325,7 +325,7 @@ test("HTML in the quiz, the commits and the earlier quizzes is shown as text and
     };
     await reads("question", "answer", "distractor");
     await page.answer(html("distractor"));
-    await reads("question", "answer", "distractor", "explanation", "subject");
+    await reads("module", "question", "answer", "distractor", "explanation", "subject");
     await page.press("Enter");
     await page.click("summary", "1 個 commit");
     await reads("title", "detail", "question", "answer", "subject");
@@ -335,7 +335,7 @@ test("HTML in the quiz, the commits and the earlier quizzes is shown as text and
     expect((await page.names("canvas"))[0]).toEndWith(repo);
     await page.click(".btn", "關閉");
     await page.click(".visit", "50%");
-    await reads("old question", "old answer", "old choice", "old explanation", "old distractor");
+    await reads("old area", "old module", "old question", "old answer", "old choice", "old explanation", "old distractor");
   });
 });
 
@@ -363,7 +363,7 @@ test("the result names the level that was reached, and never a higher number", a
 });
 
 test("earlier quizzes are listed newest first, and one can be opened and left again", async () => {
-  const question = { question: "q", answer: "right", distractors: ["wrong", "other"], explanation: "why" };
+  const question = { question: "q", answer: "right", distractors: ["wrong", "other"], explanation: "why", area: "後端", module: "M" };
   const { url } = await served(quizOf(2), {
     earlier: [
       { startedAt: "2019-01-15T12:00:00.000Z", questions: Array.from({ length: 50 }, (_, n) => ({ ...question, chosen: n < 29 ? "right" : "wrong", correct: n < 29 })) },
@@ -424,7 +424,7 @@ test("a reload starts the page over, while the first recorded answer stands", as
     await page.answer("wrong");
     await eventually(() => expect(recorded()?.questions[0].chosen).toBe("wrong"));
     await page.view.reload();
-    expect(await page.shown("#bar, .place, .verdict")).toEqual(["0 / 2", "第 1 題，共 2 題"]);
+    expect(await page.shown("#bar, .place, .verdict")).toEqual(["0 / 2", "第 1 題，共 2 題，前端／the page"]);
     await page.answer("right");
     expect(await page.shown(".verdict")).toEqual(["你知道這件事"]);
     await eventually(async () => expect(await page.shown("[role=alert]")).toEqual(["第 1 題的答案沒有記錄下來。可以繼續作答。"]));

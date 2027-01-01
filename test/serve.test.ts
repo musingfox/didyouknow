@@ -30,7 +30,7 @@ beforeAll(() => {
   const commits = [collection.head.slice(0, 7)];
   quiz = {
     summary: [{ title: "T", detail: "D", commits }],
-    questions: ["one", "two"].map((question) => ({ question, answer: "right", distractors: ["wrong"], explanation: "E", commits })),
+    questions: ["one", "two"].map((question) => ({ question, answer: "right", distractors: ["wrong"], explanation: "E", area: "後端", module: "M", commits })),
   };
 });
 afterAll(() => rmSync(work, { recursive: true, force: true }));
@@ -134,7 +134,7 @@ test("the CLI prints one URL, records each answer as it arrives, and exits once 
     since: collection.since,
     until: collection.until,
     questions: [
-      { question: "one", answer: "right", chosen: "wrong", correct: false, commits: [collection.head], explanation: "E", distractors: ["wrong"] },
+      { question: "one", answer: "right", chosen: "wrong", correct: false, commits: [collection.head], explanation: "E", distractors: ["wrong"], area: "後端", module: "M" },
       { question: "two", answer: "right", chosen: null, correct: null, commits: [collection.head] },
     ],
   });
@@ -371,7 +371,7 @@ test("the page holds the earlier quizzes, newest first, with the answered questi
 
   const html = await (await fetch((await start(state)).url)).text();
   expect(dataIn(html).history).toEqual([
-    { startedAt: JSON.parse(recorded).startedAt, total: 2, questions: [{ question: "one", answer: "right", chosen: "wrong", correct: false, explanation: "E", distractors: ["wrong"] }] },
+    { startedAt: JSON.parse(recorded).startedAt, total: 2, questions: [{ question: "one", answer: "right", chosen: "wrong", correct: false, explanation: "E", distractors: ["wrong"], area: "後端", module: "M" }] },
     { startedAt: "2020-01-02T00:00:00.000Z", total: 1, questions: [{ question: "old", answer: "a</script><b>", chosen: null, correct: false }] },
   ]);
   expect(html).not.toContain("UNANSWERED");

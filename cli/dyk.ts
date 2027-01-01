@@ -7,7 +7,7 @@ import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { collect, parseSince, type Collection } from "../skills/didyouknow/scripts/collect.ts";
 import { baseGuide, CONFIG_PATH, ownSection, readConfig, recordsDir, STATE_DIR } from "../skills/didyouknow/scripts/prompt.ts";
-import { parseQuiz, type Question, render } from "../skills/didyouknow/scripts/render.ts";
+import { AREAS, parseQuiz, type Question, render } from "../skills/didyouknow/scripts/render.ts";
 import { type Review, serve } from "../skills/didyouknow/scripts/serve.ts";
 import { approvedSection, sharedPrompt } from "../skills/didyouknow/scripts/shared.ts";
 
@@ -37,7 +37,7 @@ const strict = (properties: Record<string, unknown>) => ({ type: "object", addit
 const commits = { ...nonEmpty, items: string };
 const SCHEMA = strict({
   summary: { ...nonEmpty, items: strict({ title: string, detail: string, commits }) },
-  questions: { ...nonEmpty, items: strict({ question: string, answer: string, distractors: { ...nonEmpty, items: string }, explanation: string, commits }) },
+  questions: { ...nonEmpty, items: strict({ question: string, answer: string, distractors: { ...nonEmpty, items: string }, explanation: string, area: { ...string, enum: AREAS }, module: string, commits }) },
 });
 
 const REVIEW_SCHEMA = strict({ reason: string, right: { type: "array", items: { type: "integer" } }, sure: { type: "boolean" } });

@@ -2,11 +2,14 @@ import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
 import type { Collection } from "./collect.ts";
 
+/** Fixed, so that the results of several quizzes can be added up. guide.md explains each. */
+export const AREAS = ["前端", "後端", "基礎設施", "資料", "文件", "其他"];
+
 export interface EarlierQuiz {
   startedAt: string;
   total: number;
   /** only the answered ones: the next quiz may ask the others again */
-  questions: { question: string; answer: string; chosen: string | null; correct: boolean; disputed?: boolean; valid?: boolean; reason?: string; explanation?: string; distractors?: string[] }[];
+  questions: { question: string; answer: string; chosen: string | null; correct: boolean; disputed?: boolean; valid?: boolean; reason?: string; explanation?: string; distractors?: string[]; area?: string; module?: string }[];
 }
 
 /**
@@ -55,11 +58,15 @@ export function parseQuiz(input: unknown, collection: Collection) {
       if (new Set([answer, ...distractors]).size !== distractors.length + 1) throw new Error(`${at} has duplicate options`);
       const longest = Math.max(...distractors.map((d) => d.length));
       if (answer.length > longest * 1.25 + 5) throw new Error(`${at}.answer has ${answer.length} characters but the longest distractor has ${longest}, which gives the answer away; shorten the answer and move detail to the explanation`);
+      const area = text(item.area, `${at}.area`);
+      if (!AREAS.includes(area)) throw new Error(`${at}.area must be one of ${AREAS.join(", ")}`);
       return {
         question: text(item.question, `${at}.question`),
         answer,
         distractors,
         explanation: text(item.explanation, `${at}.explanation`),
+        area,
+        module: text(item.module, `${at}.module`),
         commits: citations(item.commits, `${at}.commits`, collection),
       };
     }),
