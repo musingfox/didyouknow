@@ -115,7 +115,7 @@ test("an empty range is an error", () => {
 
 const quiz = (sha: string) => ({
   summary: [{ title: "T", detail: "D", commits: [sha] }],
-  questions: [{ question: "Q </script><b>", answer: "right", distractors: ["w1", "w2"], explanation: "E", commits: [sha] }],
+  questions: [{ question: "Q </script><b>", answer: "right", distractors: ["w1", "w2"], explanation: "E", area: "後端", module: "M", commits: [sha] }],
 });
 
 test("render embeds the quiz without letting content close the script tag", async () => {
@@ -155,6 +155,8 @@ test("render refuses commits it cannot tell apart and quizzes that would show ba
     [question({ answer: " " }), "questions[0].answer must be a non-empty string"],
     [question({ distractors: ["\n"] }), "questions[0].distractors[0] must be a non-empty string"],
     [question({ explanation: "" }), "questions[0].explanation must be a non-empty string"],
+    [question({ area: "Backend" }), "questions[0].area must be one of 前端, 後端, 基礎設施, 資料, 文件, 其他"],
+    [question({ module: " " }), "questions[0].module must be a non-empty string"],
     [question({ explanation: 1 }), "questions[0].explanation must be a non-empty string"],
     [summary({ title: "  " }), "summary[0].title must be a non-empty string"],
     [summary({ detail: "" }), "summary[0].detail must be a non-empty string"],

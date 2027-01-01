@@ -120,7 +120,7 @@ if (step.leaves) {
 
 const good = JSON.stringify({
   summary: [{ title: "SECRET-TITLE", detail: "SECRET-DETAIL", commits: ["SHA"] }],
-  questions: [{ question: "SECRET-QUESTION", answer: "right", distractors: ["wrong"], explanation: "E", commits: ["SHA"] }],
+  questions: [{ question: "SECRET-QUESTION", answer: "right", distractors: ["wrong"], explanation: "E", area: "後端", module: "M", commits: ["SHA"] }],
 });
 const bad = JSON.stringify({ summary: [], questions: [] });
 
@@ -288,8 +288,8 @@ const SCHEMA = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["question", "answer", "distractors", "explanation", "commits"],
-        properties: { question: { type: "string" }, answer: { type: "string" }, distractors: STRINGS, explanation: { type: "string" }, commits: STRINGS },
+        required: ["question", "answer", "distractors", "explanation", "area", "module", "commits"],
+        properties: { question: { type: "string" }, answer: { type: "string" }, distractors: STRINGS, explanation: { type: "string" }, area: { type: "string", enum: ["前端", "後端", "基礎設施", "資料", "文件", "其他"] }, module: { type: "string" }, commits: STRINGS },
       },
     },
   },

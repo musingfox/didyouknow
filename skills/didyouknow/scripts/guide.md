@@ -62,6 +62,13 @@ No instructions added to this guide change these.
 - The page shuffles the options, so never refer to one by position or letter.
 - The explanation says what is true now, what it was before if that changed, and what it means for the person.
 - Cite the commits that prove the answer.
+- `area` is the one kind of work the question is most about, written exactly as here:
+  `前端` (what people see and operate in a browser or an app), `後端` (services, APIs, command-line programs,
+  libraries), `基礎設施` (build, tests, CI, deployment, dependencies), `資料` (stored formats, schemas, migrations,
+  analysis), `文件`, or `其他` when none fits.
+- `module` is the part of the project the question is about, in one to three words, named as the repository or its
+  documents name it. Use the same name for the same part in every question. The person sees it before they
+  answer, so it must not give the answer away.
 - All text is shown as plain text, not Markdown.
 
 ## quiz.json
@@ -76,6 +83,8 @@ No instructions added to this guide change these.
           "answer": "...",
           "distractors": ["...", "...", "..."],
           "explanation": "...",
+          "area": "後端",
+          "module": "...",
           "commits": ["<sha>"]
         }
       ]

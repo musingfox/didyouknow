@@ -53,10 +53,10 @@ function earlierQuizzes(directory: string): EarlierQuiz[] {
       const { startedAt, questions } = JSON.parse(readFileSync(path, "utf8"));
       const valid = text(startedAt) && !Number.isNaN(Date.parse(startedAt)) && Array.isArray(questions) && questions.every((q) =>
         text(q?.question) && text(q.answer) && (q.chosen === null || text(q.chosen)) && (q.correct === null || typeof q.correct === "boolean") && [q.disputed, q.valid].every((value) => value === undefined || typeof value === "boolean") &&
-        [q.reason, q.explanation].every((value) => value === undefined || text(value)) && (q.distractors === undefined || (Array.isArray(q.distractors) && q.distractors.every(text))));
+        [q.reason, q.explanation, q.area, q.module].every((value) => value === undefined || text(value)) && (q.distractors === undefined || (Array.isArray(q.distractors) && q.distractors.every(text))));
       if (!valid) throw new Error("not a quiz record");
       const answered = questions.filter((q: { correct: boolean | null }) => q.correct !== null)
-        .map((q: EarlierQuiz["questions"][number]) => ({ question: q.question, answer: q.answer, chosen: q.chosen, correct: q.correct, disputed: q.disputed, valid: q.valid, reason: q.reason, explanation: q.explanation, distractors: q.distractors }));
+        .map((q: EarlierQuiz["questions"][number]) => ({ question: q.question, answer: q.answer, chosen: q.chosen, correct: q.correct, disputed: q.disputed, valid: q.valid, reason: q.reason, explanation: q.explanation, distractors: q.distractors, area: q.area, module: q.module }));
       return answered.length === 0 ? [] : [{ startedAt, total: questions.length, questions: answered }];
     } catch (error) {
       leaveOut(path, error);
@@ -100,6 +100,8 @@ export async function serve(collection: Collection, input: unknown, stateDir: st
       reason: undefined as string | undefined,
       explanation: q.explanation,
       distractors: q.distractors,
+      area: q.area,
+      module: q.module,
       commits: q.commits.map((c) => c.sha),
     })),
   };

@@ -624,7 +624,7 @@ function review(n) {
     ...quiz.questions.map((q) => {
       const kind = kindIn(q);
       const choices = new Set([q.answer, q.chosen ?? q.answer, ...(q.distractors ?? [])]);
-      return el("section", { className: "change" }, el("h2", { textContent: q.question }),
+      return el("section", { className: "change" }, q.area && q.module && el("p", { className: "place", textContent: tags(q) }), el("h2", { textContent: q.question }),
         el("ul", { className: "options" }, [...choices].map((choice) => {
           const { className, mark } = outcome(choice, q.answer, q.chosen, kind === "void");
           return el("li", {}, el("div", { className }, el("span", { className: "text", textContent: choice }), mark));
@@ -681,10 +681,12 @@ function go(i, answering = false) {
   waiting.splice(0).forEach(reviewed);
 }
 
+const tags = ({ area, module }) => `${area}／${module}`;
+
 function question(i) {
   const q = data.questions[i];
   const heading = el("h1", { textContent: q.question, tabIndex: -1 });
-  const place = el("p", { className: "place", textContent: `第 ${i + 1} 題，共 ${total} 題` });
+  const place = el("p", { className: "place", textContent: `第 ${i + 1} 題，共 ${total} 題，${tags(q)}` });
   const choiceParts = (choice, n) => [el("span", { className: "num", textContent: n + 1 }), el("span", { className: "text", textContent: choice })];
   if (!answered(i)) {
     $("view").replaceChildren(place, heading,

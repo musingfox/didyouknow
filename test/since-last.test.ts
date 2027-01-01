@@ -45,7 +45,7 @@ async function quiz(repo: string, state: string, { finish = true, args = ["--sin
   const { collection, stderr } = run(repo, state, ...args);
   if (!collection) throw new Error(stderr);
   const commits = [collection.commits[0]!.sha];
-  const questions = ["one", "two"].map((question) => ({ question, answer: "right", distractors: ["wrong"], explanation: "E", commits }));
+  const questions = ["one", "two"].map((question) => ({ question, answer: "right", distractors: ["wrong"], explanation: "E", area: "後端", module: "M", commits }));
   const url = await serve(collection, { summary: [{ title: "T", detail: "D", commits }], questions }, join(state, "didyouknow"));
   for (const index of finish ? [0, 1] : [0]) {
     const response = await fetch(url, { method: "POST", headers: { origin: new URL(url).origin }, body: JSON.stringify({ index, option: "right" }) });
