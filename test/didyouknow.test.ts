@@ -109,6 +109,29 @@ test("--since refuses what is no period, date, tag or commit", () => {
   }
 });
 
+test("a commit is mine by address or name, also through .mailmap, and nobody's when git does not know me", () => {
+  const h = history();
+  const by = (name: string, email: string) => h.git("commit", "-q", "--allow-empty", `--author=${name} <${email}>`, "-m", `${name} ${email}`);
+  by("Me", "ME@work.example");
+  by("Me", "1+me@users.noreply.github.com");
+  by("Old Me", "old@home.example");
+  by("Someone", "someone@work.example");
+  h.commit(".mailmap", daysAgo(0), ".mailmap", "Me <me@work.example> <old@home.example>\n");
+  const mine = () => {
+    const result = spawnSync(cli, ["collect", h.directory, "--since", "7d"], { encoding: "utf8", env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" } });
+    expect(result.stderr).toBe("");
+    return Object.fromEntries((JSON.parse(result.stdout).commits as Collection["commits"]).map((c) => [c.subject, c.mine]));
+  };
+  expect(Object.values(mine())).toEqual(Array(5).fill(undefined));
+  h.git("config", "user.name", "Me");
+  h.git("config", "user.email", "me@work.example");
+  const expected = { "Me ME@work.example": true, "Me 1+me@users.noreply.github.com": true, "Old Me old@home.example": true, "Someone someone@work.example": false, ".mailmap": false };
+  expect(mine()).toEqual(expected);
+  h.git("config", "user.name", "Old Me");
+  h.git("config", "user.email", "old@home.example");
+  expect(mine()).toEqual(expected);
+});
+
 test("an empty range is an error", () => {
   expect(() => collect(repo, new Date(Date.now() + 1000))).toThrow("No commits");
 });

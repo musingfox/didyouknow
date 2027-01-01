@@ -43,6 +43,13 @@ folder and name it in `~/.config/didyouknow/config.json` on each of them:
 
 `$XDG_CONFIG_HOME` and `$XDG_STATE_HOME` replace `~/.config` and `~/.local/state` when set.
 
+## Your changes and others'
+
+When others have commits in the range too, the quiz asks about your changes first and then about theirs, and the results
+count the two apart. A commit is yours when its author has the `user.email` or the `user.name` of your git configuration.
+A question that cites anyone else's commit counts as theirs. If you, or an agent of yours, also commit under another name,
+map it to yours in the repository's `.mailmap`. Without a name and an address in your git configuration, nothing is split.
+
 ## Disputed answers
 
 The answer you dispute counts as before while the agent and model that wrote the quiz check it, which costs one more run.
