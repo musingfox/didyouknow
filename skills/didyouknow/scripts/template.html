@@ -76,6 +76,7 @@
   .side { position: sticky; top: 1rem; align-self: start; max-height: calc(100dvh - 2rem); overflow: auto; padding: 1rem .75rem; border-radius: .75rem; background: var(--fill); }
   .cap { font-size: .875rem; font-weight: 600; line-height: 1.6; color: var(--soft); }
   .side .cap { padding: 0 .75rem .4rem; }
+  .list .cap { margin-top: 1rem; }
   .jump { display: grid; grid-template-columns: 1.4rem minmax(0, 1fr) 1.1rem; gap: .6rem; width: 100%; padding: .5rem .75rem; border-radius: .5rem; font-size: .9375rem; line-height: 1.6; text-align: start; cursor: pointer; }
   .jump:hover { background: var(--fill-strong); }
   .jump[aria-current] { background: var(--current); font-weight: 600; }
@@ -178,6 +179,7 @@
   .tally .split { position: relative; height: .75rem; margin: 1rem 0 .6rem; overflow: hidden; border-radius: 999px; }
   .tally .split i { position: absolute; top: 0; width: 2px; height: 100%; background: var(--canvas); box-shadow: 0 0 0 .5px var(--edge); }
   .tally .legend { font-size: .9375rem; }
+  .tally .whose { margin-top: .25rem; font-size: .9375rem; font-variant-numeric: tabular-nums; }
   .tally .advice { margin-top: .6rem; color: var(--soft); }
   .tally + .why { margin-top: 1.5rem; }
   .tally .btn { justify-self: start; margin-top: 1rem; }
@@ -342,7 +344,7 @@
     #bar { width: 9rem; }
     .desk { display: flex; flex-direction: column; gap: 0; padding: 0; }
     .side { display: contents; }
-    .side > .cap, .reviewing .list, .asking .past { display: none; }
+    .side > .cap, .list .cap, .reviewing .list, .asking .past { display: none; }
     .past { order: 3; margin: 0; padding: 1.5rem .5rem 3rem; }
     .chart { --ground: var(--canvas); }
     .list { position: sticky; top: 0; z-index: 2; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 2px; padding: .4rem .75rem; border-bottom: 1px solid var(--line); background: var(--canvas); }
@@ -352,7 +354,7 @@
     .work { padding: 1.5rem 1.25rem 2rem; }
     .mascot { top: -.6rem; width: 5rem; height: 5rem; }
     html:not(.reviewing) :is(.place, h1) { max-width: none; }
-    html:not(.reviewing) .place { display: flex; align-items: end; min-height: 4.4rem; }
+    html:not(.reviewing) .place { display: flex; align-items: end; min-height: 4.4rem; padding-right: 6rem; }
     .final .mascot { top: .5rem; left: calc(50% - 5.5rem); width: 11rem; height: 11rem; }
     .tally { min-height: 0; padding: 12.25rem 0 0; text-align: center; }
     .tally .legend { justify-content: center; }
@@ -438,6 +440,8 @@ const waiting = [];
 const known = (i) => kind(i) === "ok";
 // null is 我不知道.
 const kind = (i) => (reviews[i]?.valid === false ? "void" : answers[i] === data.questions[i].answer ? "ok" : answers[i] === null ? "skip" : "no");
+const authorOf = ({ mine }) => (mine ? "你做的" : "別人做的");
+const shared = data.questions.some(({ mine }) => mine === false);
 const WORD = { ok: "知道", no: "答錯", skip: "不知道", none: "沒答", void: "題目有錯" };
 const VERDICT = { ok: "你知道這件事", no: "和你想的不一樣", skip: "現在你知道了", void: "題目有錯，這題不計分" };
 const PATHS = { ok: "M4 10.5l4 4 8-9", no: "M5 5l10 10M15 5L5 15", skip: "M7.4 7.3a2.7 2.7 0 1 1 3.9 2.5c-.8.5-1.3 1-1.3 1.9M10 14.8v.1", void: "M5.5 17V3.5h9.5l-2.5 3.5 2.5 3.5H5.5" };
@@ -551,10 +555,11 @@ function index(scrolled = 0) {
   const fill = $("bar").querySelector(".progress > span");
   if (fill && before && before !== fill.style.width && !matchMedia("(prefers-reduced-motion: reduce)").matches) fill.animate({ width: [before, fill.style.width] }, { duration: 450, easing: "cubic-bezier(.2, .8, .2, 1)" });
   $("index").replaceChildren(
-    el("h2", { className: "cap", textContent: "題目" }),
-    el("ol", { className: "list" }, data.questions.map((q, i) =>
+    el("h2", { className: "cap", textContent: shared ? authorOf(data.questions[0]) : "題目" }),
+    el("ol", { className: "list" }, data.questions.flatMap((q, i) => [
+      shared && i > 0 && q.mine !== data.questions[i - 1].mine && el("li", { className: "cap", textContent: authorOf(q) }),
       el("li", {}, el("button", { type: "button", className: "jump", "aria-current": opened === null && i === at ? "true" : null, ariaLabel: `第 ${i + 1} 題，${answered(i) ? WORD[kind(i)] : "還沒答"}，${q.question}`, onclick: () => go(i) },
-        el("span", { className: "num", textContent: i + 1 }), el("span", { className: "q", textContent: q.question }), el("span", { className: "state" + (i === fresh ? " fresh" : "") }, answered(i) && icon(kind(i))))))),
+        el("span", { className: "num", textContent: i + 1 }), el("span", { className: "q", textContent: q.question }), el("span", { className: "state" + (i === fresh ? " fresh" : "") }, answered(i) && icon(kind(i)))))])),
     ...(data.history?.length > 0 ? [past()] : []));
   if (scrolled) $("plot").scrollLeft = scrolled;
 }
@@ -624,7 +629,7 @@ function review(n) {
     ...quiz.questions.map((q) => {
       const kind = kindIn(q);
       const choices = new Set([q.answer, q.chosen ?? q.answer, ...(q.distractors ?? [])]);
-      return el("section", { className: "change" }, q.area && q.module && el("p", { className: "place", textContent: tags(q) }), el("h2", { textContent: q.question }),
+      return el("section", { className: "change" }, el("p", { className: "place", textContent: tags(q, quiz.questions.some(({ mine }) => mine === false)) }), el("h2", { textContent: q.question }),
         el("ul", { className: "options" }, [...choices].map((choice) => {
           const { className, mark } = outcome(choice, q.answer, q.chosen, kind === "void");
           return el("li", {}, el("div", { className }, el("span", { className: "text", textContent: choice }), mark));
@@ -681,12 +686,13 @@ function go(i, answering = false) {
   waiting.splice(0).forEach(reviewed);
 }
 
-const tags = ({ area, module }) => `${area}／${module}`;
+// Alone in a repository, there is nobody to tell apart from.
+const tags = (q, among) => [among && authorOf(q), q.area && q.module && `${q.area}／${q.module}`].filter(Boolean).join("，");
 
 function question(i) {
   const q = data.questions[i];
   const heading = el("h1", { textContent: q.question, tabIndex: -1 });
-  const place = el("p", { className: "place", textContent: `第 ${i + 1} 題，共 ${total} 題，${tags(q)}` });
+  const place = el("p", { className: "place", textContent: `第 ${i + 1} 題，共 ${total} 題，${tags(q, shared)}` });
   const choiceParts = (choice, n) => [el("span", { className: "num", textContent: n + 1 }), el("span", { className: "text", textContent: choice })];
   if (!answered(i)) {
     $("view").replaceChildren(place, heading,
@@ -767,6 +773,13 @@ function countUp(node, to) {
   requestAnimationFrame(step);
 }
 
+function byAuthor() {
+  return [true, false].map((mine) => {
+    const kinds = data.questions.flatMap((q, i) => (q.mine === mine && kind(i) !== "void" ? [kind(i)] : []));
+    return kinds.length > 0 && `${authorOf({ mine })} ${kinds.length} 題，知道 ${kinds.filter((k) => k === "ok").length} 題`;
+  }).filter(Boolean).join("；");
+}
+
 function tally(heading) {
   const { name, advice } = grade();
   const percent = percentage();
@@ -782,7 +795,7 @@ function tally(heading) {
   if (!graded && !matchMedia("(prefers-reduced-motion: reduce)").matches) bar.animate({ clipPath: ["inset(0 100% 0 0)", "inset(0)"] }, { duration: 1100, easing: "cubic-bezier(.2, .8, .2, 1)" });
   countUp(number, percent);
   return el("div", { className: "tally" }, el("p", { className: "grade", textContent: name }),
-    el("p", { className: "percent", ariaHidden: "true" }, number, el("small", { textContent: "%" })), heading, bar, tallied(counts), el("p", { className: "advice", textContent: advice }),
+    el("p", { className: "percent", ariaHidden: "true" }, number, el("small", { textContent: "%" })), heading, bar, tallied(counts), shared && el("p", { className: "whose", textContent: byAuthor() }), el("p", { className: "advice", textContent: advice }),
     button("second", "分享成績", sharePicture));
 }
 

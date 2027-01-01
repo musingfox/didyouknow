@@ -5,6 +5,8 @@ import { lastFinishedQuiz } from "./serve.ts";
 export interface Commit {
   sha: string;
   date: string;
+  /** The person running this wrote it. Left out when git does not know who that is. */
+  mine?: boolean;
   subject: string;
   body: string;
   /** added and deleted are null for binary files */
@@ -97,25 +99,39 @@ export function collect(repoPath: string, from: Date | { revision: string } | { 
     }
   }
 
+  const me = identity(git);
   const output = git(
     "-c", "core.quotePath=false",
     "log", "--no-merges", "--no-renames", "--no-show-signature", "--no-color", "--numstat",
-    "--format=%x1e%H%x1f%cI%x1f%s%x1f%b%x1f",
+    "--format=%x1e%H%x1f%cI%x1f%aN%x1f%aE%x1f%s%x1f%b%x1f",
     ...revisions,
   );
-  const commits = output.split("\x1e").slice(1).map(parseCommit);
+  const commits = output.split("\x1e").slice(1).map((record) => parseCommit(record, me));
   if (commits.length === 0) throw new Error(empty);
   // console.error would show it in red on a terminal under Bun, like an error.
   if (note) process.stderr.write(`${note}\n`);
   return { repo, root, head, since: since.toISOString(), until: until.toISOString(), commits };
 }
 
-function parseCommit(record: string): Commit {
-  const [sha = "", date = "", subject = "", body = "", stats = ""] = record.split("\x1f");
+/** Who commits here, as .mailmap names them. */
+function identity(git: (...args: string[]) => string) {
+  try {
+    const contact = git("check-mailmap", `${git("config", "user.name").trim()} <${git("config", "user.email").trim()}>`);
+    const [, name, email] = /^(.*) <(.*)>$/.exec(contact.trim())!;
+    return { name, email: email!.toLowerCase() };
+  } catch {
+    return undefined;
+  }
+}
+
+function parseCommit(record: string, me: ReturnType<typeof identity>): Commit {
+  const [sha = "", date = "", name, email = "", subject = "", body = "", stats = ""] = record.split("\x1f");
   const files = stats.split("\n").filter(Boolean).map((line) => {
     const [added, deleted, ...path] = line.split("\t");
     const count = (n?: string) => (n === "-" ? null : Number(n));
     return { path: path.join("\t"), added: count(added), deleted: count(deleted) };
   });
-  return { sha, date, subject, body: body.trim(), files };
+  // By name too, because what is merged on GitHub can carry another address of the same person.
+  const mine = me && (email.toLowerCase() === me.email || name === me.name);
+  return { sha, date, mine, subject, body: body.trim(), files };
 }

@@ -24,6 +24,8 @@ beforeAll(() => {
   work = mkdtempSync(join(tmpdir(), "didyouknow-serve-"));
   repo = join(work, "repo");
   execFileSync("git", ["init", "-q", repo]);
+  git("config", "user.name", "Person");
+  git("config", "user.email", "person@example.com");
   git("commit", "-q", "--allow-empty", "-m", "first");
   git("commit", "-q", "--allow-empty", "-m", "second");
   collection = collect(repo, parseSince("7d"));
@@ -371,7 +373,7 @@ test("the page holds the earlier quizzes, newest first, with the answered questi
 
   const html = await (await fetch((await start(state)).url)).text();
   expect(dataIn(html).history).toEqual([
-    { startedAt: JSON.parse(recorded).startedAt, total: 2, questions: [{ question: "one", answer: "right", chosen: "wrong", correct: false, explanation: "E", distractors: ["wrong"], area: "後端", module: "M" }] },
+    { startedAt: JSON.parse(recorded).startedAt, total: 2, questions: [{ question: "one", answer: "right", chosen: "wrong", correct: false, explanation: "E", distractors: ["wrong"], area: "後端", module: "M", mine: true }] },
     { startedAt: "2020-01-02T00:00:00.000Z", total: 1, questions: [{ question: "old", answer: "a</script><b>", chosen: null, correct: false }] },
   ]);
   expect(html).not.toContain("UNANSWERED");

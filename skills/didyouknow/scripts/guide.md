@@ -39,6 +39,10 @@ Write 5 to 10 questions, fewer when the range is small, starting with the change
 - what was chosen, limited or given up
 - what was removed or stopped working the way it used to
 
+In commits.json, `mine` tells whether the person wrote the commit. When some are and some are not, ask about both
+kinds, in about equal number where the changes matter enough, and let each question cite commits of one kind.
+People need to know what others changed too.
+
 Rules:
 
 - The person must be able to answer from knowing the product, without having read the code. Do not ask

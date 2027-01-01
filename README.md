@@ -9,7 +9,8 @@ English | [繁體中文](https://github.com/musingfox/didyouknow/blob/main/READM
 [![License: MIT](https://img.shields.io/badge/license-MIT-f76b15)](https://github.com/musingfox/didyouknow/blob/main/LICENSE)
 
 didyouknow has an agent read your recent commits and quiz you on what the project does now, what was decided and
-what was removed. Each answer comes with an explanation and the commits behind it.
+what was removed. Each answer comes with an explanation and the commits behind it. When others work in
+the repository too, it asks about your changes and about theirs, and counts the two apart.
 
 | Answer | See what you missed |
 |---|---|

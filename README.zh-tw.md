@@ -8,7 +8,7 @@
 [![Node.js 22.18+](https://img.shields.io/badge/node-22.18%2B-f76b15)](https://nodejs.org)
 [![License: MIT](https://img.shields.io/badge/license-MIT-f76b15)](https://github.com/musingfox/didyouknow/blob/main/LICENSE)
 
-didyouknow 會請 agent 讀過最近的 commit，出題考你：專案現在怎麼運作、做了哪些決定、拿掉了什麼。每一題都有解說，並附上相關的 commit。
+didyouknow 會請 agent 讀過最近的 commit，出題考你：專案現在怎麼運作、做了哪些決定、拿掉了什麼。每一題都有解說，並附上相關的 commit。repo 裡還有別人的改動時，會分成「你做的」和「別人做的」來出題和計分。
 
 | 作答 | 看看漏了什麼 |
 |---|---|

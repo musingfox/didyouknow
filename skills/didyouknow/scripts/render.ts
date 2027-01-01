@@ -9,7 +9,7 @@ export interface EarlierQuiz {
   startedAt: string;
   total: number;
   /** only the answered ones: the next quiz may ask the others again */
-  questions: { question: string; answer: string; chosen: string | null; correct: boolean; disputed?: boolean; valid?: boolean; reason?: string; explanation?: string; distractors?: string[]; area?: string; module?: string }[];
+  questions: { question: string; answer: string; chosen: string | null; correct: boolean; disputed?: boolean; valid?: boolean; reason?: string; explanation?: string; distractors?: string[]; area?: string; module?: string; mine?: boolean }[];
 }
 
 /**
@@ -29,7 +29,8 @@ export async function render(collection: Collection, input: unknown, history?: E
     reviews,
     history,
     summary: summary.map(short),
-    questions: questions.map(short),
+    // Whoever is sent the file is someone else.
+    questions: questions.map((q) => short({ ...q, mine: history && q.mine })),
   };
   const template = await readFile(new URL("./template.html", import.meta.url), "utf8");
   const json = JSON.stringify(data).replaceAll("<", "\\x3c");
@@ -50,6 +51,7 @@ export function parseQuiz(input: unknown, collection: Collection) {
         commits: citations(item.commits, `${at}.commits`, collection),
       };
     }),
+    // The person's own first, as the page shows them in two groups.
     questions: list(root.questions, "questions").map((value, i) => {
       const at = `questions[${i}]`;
       const item = object(value, at);
@@ -58,6 +60,8 @@ export function parseQuiz(input: unknown, collection: Collection) {
       if (new Set([answer, ...distractors]).size !== distractors.length + 1) throw new Error(`${at} has duplicate options`);
       const longest = Math.max(...distractors.map((d) => d.length));
       if (answer.length > longest * 1.25 + 5) throw new Error(`${at}.answer has ${answer.length} characters but the longest distractor has ${longest}, which gives the answer away; shorten the answer and move detail to the explanation`);
+      const cited = citations(item.commits, `${at}.commits`, collection);
+      const mine = cited.map(({ sha }) => collection.commits.find((c) => c.sha === sha)!.mine);
       const area = text(item.area, `${at}.area`);
       if (!AREAS.includes(area)) throw new Error(`${at}.area must be one of ${AREAS.join(", ")}`);
       return {
@@ -67,9 +71,10 @@ export function parseQuiz(input: unknown, collection: Collection) {
         explanation: text(item.explanation, `${at}.explanation`),
         area,
         module: text(item.module, `${at}.module`),
-        commits: citations(item.commits, `${at}.commits`, collection),
+        commits: cited,
+        mine: mine.includes(undefined) ? undefined : !mine.includes(false),
       };
-    }),
+    }).sort((a, b) => Number(a.mine === false) - Number(b.mine === false)),
   };
 }
 

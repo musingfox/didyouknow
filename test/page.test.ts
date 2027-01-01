@@ -237,6 +237,41 @@ test("a disputed answer counts as before until the review finds the question wro
   expect(kept).toEqual([{ chosen: "wrong", disputed: true, valid: false, reason: "found 1" }, { chosen: "wrong", disputed: true, valid: true, reason: "found 2" }, { chosen: "wrong", disputed: true, reason: "found 3" }, { chosen: "wrong", disputed: true }, { chosen: "right" }]);
 });
 
+test("questions about one's own changes come first, apart from those about others' changes", async () => {
+  const other = "c".repeat(40);
+  const from = { ...collection, commits: [{ ...collection.commits[0]!, mine: true }, { ...collection.commits[0]!, sha: other, mine: false }] };
+  const [first, second, third] = quizOf(3).questions;
+  const quiz = { ...quizOf(1), questions: [{ ...first, commits: [other] }, { ...second, commits: [sha, other] }, third] };
+  const old = { question: "old", answer: "right", chosen: "right", correct: true };
+  const { url, recorded, find } = await served(quiz, { from, reviews: true, earlier: [{ startedAt: "2020-01-15T12:00:00.000Z", questions: [{ ...old, mine: true }, { ...old, mine: false }] }] });
+  await visit(url, async (page) => {
+    expect(await page.shown(".side > h2, .list li")).toEqual(["你做的", "1 question 3", "別人做的", "2 question 1", "3 question 2"]);
+    expect(await page.shown(".place, h1")).toEqual(["第 1 題，共 3 題，你做的，前端／the page", "question 3"]);
+    await page.answer("right");
+    await page.press("Enter");
+    expect(await page.shown(".place")).toEqual(["第 2 題，共 3 題，別人做的，前端／the page"]);
+    await page.answer("right");
+    await page.press("Enter");
+    await page.answer("wrong");
+    await page.press("Enter");
+    expect(await page.shown(".whose")).toEqual(["你做的 1 題，知道 1 題；別人做的 2 題，知道 1 題"]);
+    await page.click(".jump", "question 3");
+    await page.click(".btn", "我對答案有異議");
+    find("question 3", { valid: false, reason: "found" });
+    await eventually(async () => expect((await page.shown(".verdict"))[0]).toBe("題目有錯，這題不計分"));
+    await page.press("Enter");
+    expect(await page.shown(".whose")).toEqual(["別人做的 2 題，知道 1 題"]);
+    await page.click(".visit", "100%");
+    expect(await page.shown(".change .place")).toEqual(["你做的", "別人做的"]);
+  });
+  expect(recorded().questions.map(({ question, mine }: Record<string, unknown>) => [question, mine])).toEqual([["question 3", true], ["question 1", false], ["question 2", false]]);
+  const path = join(work, "sent.html");
+  writeFileSync(path, await render(from, quiz));
+  await visit(pathToFileURL(path).href, async (page) => {
+    expect(await page.shown(".side > h2, .place")).toEqual(["題目", "第 1 題，共 3 題，前端／the page"]);
+  });
+});
+
 test("a review that ends while the results or an earlier quiz are open changes the score, and withdrawing brings no news", async () => {
   const { url, find } = await served(quizOf(3), {
     reviews: true,
