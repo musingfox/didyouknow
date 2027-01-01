@@ -233,16 +233,18 @@ test("a disputed answer counts as before until the review finds the question wro
     await page.view.navigate("about:blank");
   });
   expect(await exited).toBe(0);
-  const kept = recorded().questions.map(({ chosen, disputed, valid }: Record<string, unknown>) => ({ chosen, disputed, valid }));
-  expect(kept).toEqual([{ chosen: "wrong", disputed: true, valid: false }, { chosen: "wrong", disputed: true, valid: true }, { chosen: "wrong", disputed: true }, { chosen: "wrong", disputed: true }, { chosen: "right" }]);
+  const kept = recorded().questions.map(({ chosen, disputed, valid, reason }: Record<string, unknown>) => ({ chosen, disputed, valid, reason }));
+  expect(kept).toEqual([{ chosen: "wrong", disputed: true, valid: false, reason: "found 1" }, { chosen: "wrong", disputed: true, valid: true, reason: "found 2" }, { chosen: "wrong", disputed: true, reason: "found 3" }, { chosen: "wrong", disputed: true }, { chosen: "right" }]);
 });
 
 test("a review that ends while the results or an earlier quiz are open changes the score, and withdrawing brings no news", async () => {
   const { url, find } = await served(quizOf(3), {
     reviews: true,
     earlier: [{ startedAt: "2020-01-15T12:00:00.000Z", questions: [
-      { question: "wrong question", answer: "right", chosen: "wrong", correct: false, disputed: true, valid: false, explanation: "not so" },
+      { question: "wrong question", answer: "right", chosen: "wrong", correct: false, disputed: true, valid: false, reason: "why wrong", explanation: "not so" },
       { question: "open question", answer: "right", chosen: "right", correct: true, disputed: true },
+      { question: "unsettled question", answer: "right", chosen: "right", correct: true, disputed: true, reason: "why open" },
+      { question: "sound question", answer: "right", chosen: "right", correct: true, disputed: true, valid: true },
     ] }],
   });
   await visit(url, async (page) => {
@@ -258,10 +260,10 @@ test("a review that ends while the results or an earlier quiz are open changes t
     await eventually(async () => expect(await page.shown(".tally h1")).toEqual(["2 件事裡，你知道 0 件"]));
 
     await page.click(".visit", "100%");
-    expect(await page.shown("h1, .change .verdict, .why")).toEqual(["1 件事裡，你知道 1 件", "題目有錯，這題不計分", "你知道這件事", "你對答案有異議，還沒有查證出結論。"]);
+    expect(await page.shown("h1, .change .verdict, .why")).toEqual(["3 件事裡，你知道 3 件", "題目有錯，這題不計分", "why wrong", "你知道這件事", "你對答案有異議。還沒有查證出結論。", "你知道這件事", "你對答案有異議。查證後還無法確定，這題照樣計分。 why open", "你知道這件事", "你對答案有異議。查證後，題目沒有錯。"]);
     find("question 2", { valid: false, reason: "found 2" });
     await Bun.sleep(200);
-    expect(await page.shown("h1")).toEqual(["1 件事裡，你知道 1 件"]);
+    expect(await page.shown("h1")).toEqual(["3 件事裡，你知道 3 件"]);
     await page.press("Escape");
     await eventually(async () => expect(await page.shown(".tally h1")).toEqual(["1 件事裡，你知道 0 件"]));
     expect(await page.shown("#news p")).toEqual(["第 1 題查證後，題目有錯，這題不計分。 看說明", "第 2 題查證後，題目有錯，這題不計分。 看說明"]);
@@ -273,14 +275,17 @@ test("without a review a dispute is only recorded, and an offline page takes non
   await visit(url, async (page) => {
     await page.answer("wrong");
     await page.click(".btn", "我對答案有異議");
-    expect(await page.shown(".why")).toEqual(["reason 1", "你對答案有異議，分數不變。"]);
+    expect(await page.shown(".why")).toEqual(["reason 1", "你的異議已經記下來，分數不變。這次測驗不會查證，想知道結果可以請 agent 幫你查。"]);
     await eventually(() => expect(recorded().questions[0].disputed).toBe(true));
     await page.press("Enter");
     expect(await page.shown(".tally h1")).toEqual(["1 件事裡，你知道 0 件"]);
+    expect((await page.shown(".tally + .why"))[0]).toEndWith("看完後關掉這個頁面就好，程式會自己結束。");
   });
   await visit(await offline(quizOf(1)), async (page) => {
     await page.answer("wrong");
     expect(await page.shown(".acts .btn")).toEqual(["看結果"]);
+    await page.press("Enter");
+    expect((await page.shown(".tally + .why"))[0]).toEndWith("選一題可以回去看解說。");
   });
 });
 

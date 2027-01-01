@@ -6,7 +6,7 @@ export interface EarlierQuiz {
   startedAt: string;
   total: number;
   /** only the answered ones: the next quiz may ask the others again */
-  questions: { question: string; answer: string; chosen: string | null; correct: boolean; disputed?: boolean; valid?: boolean; explanation?: string; distractors?: string[] }[];
+  questions: { question: string; answer: string; chosen: string | null; correct: boolean; disputed?: boolean; valid?: boolean; reason?: string; explanation?: string; distractors?: string[] }[];
 }
 
 /**

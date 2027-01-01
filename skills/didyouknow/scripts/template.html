@@ -495,7 +495,7 @@ function tellNews() {
 function objection(i) {
   if (!disputed[i] || kind(i) === "void") return [];
   const review = reviews[i];
-  const text = !review ? "你對答案有異議，分數不變。" : review.pending ? "agent 正在讀程式碼查證，分數先不變。你可以繼續作答。" : `${found(review)}\n${review.error ?? review.reason}`;
+  const text = !review ? "你的異議已經記下來，分數不變。這次測驗不會查證，想知道結果可以請 agent 幫你查。" : review.pending ? "agent 正在讀程式碼查證，分數先不變。你可以繼續作答。" : `${found(review)}\n${review.error ?? review.reason}`;
   return [el("h3", { className: "cap", textContent: "你的異議" }), el("p", { className: "why", textContent: text })];
 }
 
@@ -630,8 +630,9 @@ function review(n) {
           return el("li", {}, el("div", { className }, el("span", { className: "text", textContent: choice }), mark));
         })),
         el("p", { className: "verdict" }, icon(kind), kind === "skip" ? "你選了「我不知道」" : VERDICT[kind]),
-        q.explanation && kind !== "void" && el("p", { className: "why", textContent: q.explanation }),
-        q.disputed && q.valid === undefined && el("p", { className: "why", textContent: "你對答案有異議，還沒有查證出結論。" }));
+        kind !== "void" && q.explanation && el("p", { className: "why", textContent: q.explanation }),
+        kind === "void" && q.reason && el("p", { className: "why", textContent: q.reason }),
+        kind !== "void" && q.disputed && el("p", { className: "why", textContent: "你對答案有異議。" + (q.reason ? `${found(q)}\n${q.reason}` : q.valid ? found(q) : "還沒有查證出結論。") }));
     }));
   heading.focus({ preventScroll: true });
   scrollTo(0, 0);
@@ -889,7 +890,7 @@ function result() {
   groups.sort((x, y) => misses(y) - misses(x));
   const heading = el("h1", { tabIndex: -1, textContent: sentence() });
   $("view").replaceChildren(tally(heading),
-    el("p", { className: "why", textContent: "下面是這段時間的全部改動，沒答對的排在前面。選一題可以回去看解說。" }),
+    el("p", { className: "why", textContent: "下面是這段時間的全部改動，沒答對的排在前面。選一題可以回去看解說。" + (data.record ? "看完後關掉這個頁面就好，程式會自己結束。" : "") }),
     ...groups.map(({ title, detail, commits, asked }) => el("section", { className: "change" },
       el("h2", { textContent: title }),
       detail && el("p", { textContent: detail }),

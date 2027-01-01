@@ -427,6 +427,7 @@ async function writeQuiz(chosen: Chosen, collection: Collection, shared: string,
   const own = await ownSection();
   return consult(chosen, collection, model, {
     what: "quiz",
+    doing: "writing the quiz",
     schema: SCHEMA,
     // The shared text claims everything after it, so it stays last.
     prompt: async (repo, commitsPath, changes, refusal) => (await instructions(repo, commitsPath, changes)) + refusal + own + shared,
@@ -453,6 +454,7 @@ function reviewQuestion(chosen: Chosen, collection: Collection, model: string | 
   const cited = { ...collection, commits: collection.commits.filter(({ sha }) => citations.some((c) => c.sha === sha)) };
   return consult(chosen, cited, model, {
     what: "review",
+    doing: "checking the disputed question",
     schema: REVIEW_SCHEMA,
     prompt: async (repo, commitsPath, changes, refusal) => `# Check one quiz question
 
@@ -493,6 +495,7 @@ ${refusal}`,
 
 interface Task<T> {
   what: string;
+  doing: string;
   schema: object;
   prompt: (repo: string, commitsPath: string, changes: string, refusal: string) => Promise<string>;
   /** Throws when the answer cannot be used. */
@@ -500,7 +503,7 @@ interface Task<T> {
 }
 
 /** Has the agent do the task, again when its answer cannot be used. */
-async function consult<T>({ command, agent }: Chosen, collection: Collection, model: string | undefined, { what, schema, prompt, read }: Task<T>): Promise<T> {
+async function consult<T>({ command, agent }: Chosen, collection: Collection, model: string | undefined, { what, doing, schema, prompt, read }: Task<T>): Promise<T> {
   let interrupted: NodeJS.Signals | undefined;
   let stop: (() => void) | undefined;
   const interrupt = (signal: NodeJS.Signals) => {
@@ -522,7 +525,7 @@ async function consult<T>({ command, agent }: Chosen, collection: Collection, mo
     const started = Date.now();
     let refusal = "";
     for (let attempt = 1; ; attempt++) {
-      const stdout = await runAgent(command, agent, run, cwd, await prompt(repo, commitsPath, changes, refusal), what, started, (kill) => (stop = kill), () => interrupted);
+      const stdout = await runAgent(command, agent, run, cwd, await prompt(repo, commitsPath, changes, refusal), doing, started, (kill) => (stop = kill), () => interrupted);
       if (interrupted) break;
       let answer = "";
       try {
@@ -594,7 +597,7 @@ the person uses, unless the person's own instructions ask for another language.
 }
 
 /** Runs the agent once and returns its stdout. Its own group, so that stopping it also stops what it started. */
-async function runAgent(command: string, agent: Agent, run: Run, cwd: string, prompt: string, what: string, started: number, onStart: (kill: () => void) => void, interrupted: () => NodeJS.Signals | undefined) {
+async function runAgent(command: string, agent: Agent, run: Run, cwd: string, prompt: string, doing: string, started: number, onStart: (kill: () => void) => void, interrupted: () => NodeJS.Signals | undefined) {
   if (interrupted()) return "";
   const child = spawn(command, agent.args(run), { cwd, env: { ...process.env, PWD: cwd, ...agent.env?.(run) }, detached: true, stdio: ["pipe", "pipe", "pipe"] });
   const signalGroup = (signal: NodeJS.Signals) => {
@@ -620,7 +623,7 @@ async function runAgent(command: string, agent: Agent, run: Run, cwd: string, pr
 
   const elapsed = () => `${Math.round((Date.now() - started) / 1000)}s`;
   const live = process.stderr.isTTY;
-  const show = () => process.stderr.write(`${live ? "\r" : ""}${agent.name} is writing the ${what}… ${elapsed()}${live ? "" : "\n"}`);
+  const show = () => process.stderr.write(`${live ? "\r" : ""}${agent.name} is ${doing}… ${elapsed()}${live ? "" : "\n"}`);
   show();
   const ticker = setInterval(show, live ? 1000 : 15_000);
 

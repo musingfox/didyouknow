@@ -500,10 +500,10 @@ for (const agent of ALL) {
     if (first.schema) expect(refused.schema.required).toEqual(["reason", "right", "sure"]);
     const settled = (made: { args: string[]; work: string }) => made.args.map((arg) => (arg.startsWith('{"type":"object"') ? "schema" : arg.replaceAll(made.work, "work")));
     expect(settled(refused)).toEqual(settled(first));
-    expect(run.out.stderr).toContain(`${name} is writing the review…`);
+    expect(run.out.stderr).toContain(`${name} is checking the disputed question…`);
     expect(run.out.stderr).not.toContain("SECRET");
     expect(readdirSync(f.tmp)).toEqual([]);
-    expect(recordOf(f).questions[0]).toMatchObject({ chosen: "right", correct: true, disputed: true, valid: false });
+    expect(recordOf(f).questions[0]).toMatchObject({ chosen: "right", correct: true, disputed: true, valid: false, reason: "SECRET-REASON" });
   });
 
   test(`a refused answer goes back to ${name} with the error, and the next one is used`, async () => {
@@ -588,7 +588,7 @@ test("two disputed answers are checked one after the other, and also after the p
   expect(f.calls()).toHaveLength(3);
   const [one, other] = recordOf(f).questions;
   expect(one).toMatchObject({ disputed: true, valid: true });
-  expect(other.disputed).toBe(true);
+  expect(other).toMatchObject({ disputed: true, reason: "R" });
   expect(other).not.toHaveProperty("valid");
 });
 

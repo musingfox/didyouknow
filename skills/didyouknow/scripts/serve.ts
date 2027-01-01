@@ -53,10 +53,10 @@ function earlierQuizzes(directory: string): EarlierQuiz[] {
       const { startedAt, questions } = JSON.parse(readFileSync(path, "utf8"));
       const valid = text(startedAt) && !Number.isNaN(Date.parse(startedAt)) && Array.isArray(questions) && questions.every((q) =>
         text(q?.question) && text(q.answer) && (q.chosen === null || text(q.chosen)) && (q.correct === null || typeof q.correct === "boolean") && [q.disputed, q.valid].every((value) => value === undefined || typeof value === "boolean") &&
-        (q.explanation === undefined || text(q.explanation)) && (q.distractors === undefined || (Array.isArray(q.distractors) && q.distractors.every(text))));
+        [q.reason, q.explanation].every((value) => value === undefined || text(value)) && (q.distractors === undefined || (Array.isArray(q.distractors) && q.distractors.every(text))));
       if (!valid) throw new Error("not a quiz record");
       const answered = questions.filter((q: { correct: boolean | null }) => q.correct !== null)
-        .map((q: EarlierQuiz["questions"][number]) => ({ question: q.question, answer: q.answer, chosen: q.chosen, correct: q.correct, disputed: q.disputed, valid: q.valid, explanation: q.explanation, distractors: q.distractors }));
+        .map((q: EarlierQuiz["questions"][number]) => ({ question: q.question, answer: q.answer, chosen: q.chosen, correct: q.correct, disputed: q.disputed, valid: q.valid, reason: q.reason, explanation: q.explanation, distractors: q.distractors }));
       return answered.length === 0 ? [] : [{ startedAt, total: questions.length, questions: answered }];
     } catch (error) {
       leaveOut(path, error);
@@ -96,6 +96,8 @@ export async function serve(collection: Collection, input: unknown, stateDir: st
       disputed: undefined as true | undefined,
       /** What the review found, if it could tell. false: the question is wrong and does not count. */
       valid: undefined as boolean | undefined,
+      /** What the review said about it, also when it could not tell. */
+      reason: undefined as string | undefined,
       explanation: q.explanation,
       distractors: q.distractors,
       commits: q.commits.map((c) => c.sha),
@@ -155,7 +157,7 @@ export async function serve(collection: Collection, input: unknown, stateDir: st
     try {
       const found = await review(questions[index]!);
       reviews.set(index, found);
-      record.questions[index]!.valid = found.valid;
+      Object.assign(record.questions[index]!, found);
       save();
       tell(found);
     } catch (error) {
