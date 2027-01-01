@@ -237,6 +237,34 @@ test("我不知道 is an answer that counts as not known, and it stands like any
   expect(record.questions).toMatchObject([{ chosen: "right", correct: true }, { chosen: null, correct: false }]);
 });
 
+test("while its page is open, an answered question can be marked as wrong and unmarked, and the answer stays", async () => {
+  const state = stateDir();
+  const { url, exited } = await start(state);
+  const watch = () => {
+    const page = new AbortController();
+    fetch(url, { method: "POST", headers: { origin: new URL(url).origin }, body: JSON.stringify({ watch: true }), signal: page.signal }).catch(() => {});
+    return page;
+  };
+  const reloaded = watch();
+  const page = watch();
+  expect((await post(url, { index: 0, disputed: true })).status).toBe(400);
+  expect((await post(url, { index: 0, option: "wrong" })).status).toBe(204);
+  expect((await post(url, { index: 0, disputed: "yes" })).status).toBe(400);
+  reloaded.abort();
+  expect((await post(url, { index: 1, option: "right" })).status).toBe(204);
+
+  for (const index of [0, 1]) expect((await post(url, { index, disputed: true })).status).toBe(204);
+  expect((await post(url, { index: 1, disputed: false })).status).toBe(204);
+  page.abort();
+  expect(await exited).toBe(0);
+  const { questions } = read(state);
+  expect(questions[0]).toMatchObject({ chosen: "wrong", correct: false, disputed: true });
+  expect(questions[1]).not.toHaveProperty("disputed");
+
+  const next = await (await fetch((await start(state)).url)).text();
+  expect(dataIn(next).history[0].questions).toMatchObject([{ correct: false, disputed: true }, { correct: true }]);
+});
+
 test("a chosen option is not replaced by 我不知道, and a quiz of skips still finishes", async () => {
   const state = stateDir();
   const { url, exited } = await start(state);
@@ -266,7 +294,7 @@ test("a server nobody asks anything ends by itself once the idle time has passed
     import { readFileSync } from "node:fs";
     import { serve } from ${JSON.stringify(serveModule)};
     const [commits, quiz] = process.argv.slice(1, 3).map((path) => JSON.parse(readFileSync(path, "utf8")));
-    console.log(await serve(commits, quiz, process.argv[3], 100));
+    console.log(await serve(commits, quiz, process.argv[3], { idleMs: 100 }));
   `;
   const { url, exited } = await started("node", ["--input-type=module", "-e", script, ...inputs(), stateDir()], process.env);
   expect(await exited).toBe(0);
@@ -276,7 +304,7 @@ test("a server nobody asks anything ends by itself once the idle time has passed
 test("the idle time is counted from the last request", async () => {
   jest.useFakeTimers();
   try {
-    const url = await serve(collection, quiz, stateDir(), 1000);
+    const url = await serve(collection, quiz, stateDir(), { idleMs: 1000 });
     for (let i = 0; i < 3; i++) {
       jest.advanceTimersByTime(900);
       expect((await fetch(url)).status).toBe(200);

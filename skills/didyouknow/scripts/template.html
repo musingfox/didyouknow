@@ -111,6 +111,7 @@
   .part.skip { background: var(--skip); }
   .part.no { background: var(--no); }
   .part.none { outline: 1px dashed var(--edge); outline-offset: -1px; }
+  .part.void { outline: 1px solid var(--edge); outline-offset: -1px; }
   .legend { display: flex; flex-wrap: wrap; gap: .25rem .9rem; font-variant-numeric: tabular-nums; }
   .legend li { display: flex; align-items: center; gap: .4rem; }
   .legend .part { width: .875rem; height: .875rem; }
@@ -119,11 +120,13 @@
   .icon { flex: none; width: 1.1rem; height: 1.1rem; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
   .icon.ok { color: var(--ok); }
   .icon.no { color: var(--no); }
-  .icon.skip { color: var(--soft); }
+  .icon:is(.skip, .void) { color: var(--soft); }
 
   .work { padding: 1.25rem 0 3rem 3rem; }
   .work > * { max-width: 42rem; }
-  #unsaved p { margin-bottom: 1.25rem; padding: .75rem 1rem; border-radius: .5rem; background: var(--no-fill); color: var(--no-ink); font-weight: 600; }
+  #unsaved p, #news p { margin-bottom: 1.25rem; padding: .75rem 1rem; border-radius: .5rem; background: var(--no-fill); color: var(--no-ink); font-weight: 600; }
+  #news p { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: .5rem; background: var(--fill); color: inherit; }
+  #news:not(:empty) { margin-bottom: 1.25rem; }
   .place { font-size: .9375rem; color: var(--soft); }
   h1 { margin-top: .5rem; font-size: 1.625rem; font-weight: 650; line-height: 1.55; }
   .options { display: grid; gap: .6rem; margin-top: 1.75rem; }
@@ -140,7 +143,7 @@
   .badge .icon { width: .75rem; height: .75rem; }
   .badge.ok { color: var(--ok-ink); }
   .badge.no { color: var(--no-ink); }
-  .badge.skip { color: var(--soft); }
+  .badge:is(.skip, .void) { color: var(--soft); }
   .option .badge { margin-top: .2rem; }
   .verdict { display: flex; align-items: center; gap: .6rem; margin-top: 2.25rem; font-size: 1.25rem; font-weight: 650; line-height: 1.5; }
   .verdict .icon { width: 1.4rem; height: 1.4rem; }
@@ -377,6 +380,7 @@
   <nav class="side" aria-label="題目" id="index"></nav>
   <main class="work">
     <div id="unsaved" role="alert"></div>
+    <div id="news" role="status"></div>
     <div class="stage" id="stage">
       <div class="mascot" id="mascot" data-mood="idle" aria-hidden="true">
 <svg viewBox="0 0 120 120"><g class="st-all">
@@ -423,13 +427,21 @@ const answers = data.questions.map(() => undefined);
 const order = data.questions.map((q) => shuffle([q.answer, ...q.distractors]));
 const answered = (i) => answers[i] !== undefined;
 const done = () => data.questions.filter((_, i) => answered(i)).length;
-const known = (i) => answers[i] === data.questions[i].answer;
+// Questions whose answer the person disputes. They count as before, until a review finds the question wrong.
+const disputed = data.questions.map(() => false);
+// { pending }, { error }, or what the review found: { reason, valid }, without valid when it could not tell.
+const reviews = data.questions.map(() => undefined);
+// Reviews that ended while the person was elsewhere.
+const news = new Set();
+// Reviews that end while an earlier quiz is open wait until it closes.
+const waiting = [];
+const known = (i) => kind(i) === "ok";
 // null is 我不知道.
-const kind = (i) => (known(i) ? "ok" : answers[i] === null ? "skip" : "no");
-const WORD = { ok: "知道", no: "答錯", skip: "不知道", none: "沒答" };
-const VERDICT = { ok: "你知道這件事", no: "和你想的不一樣", skip: "現在你知道了" };
-const PATHS = { ok: "M4 10.5l4 4 8-9", no: "M5 5l10 10M15 5L5 15", skip: "M7.4 7.3a2.7 2.7 0 1 1 3.9 2.5c-.8.5-1.3 1-1.3 1.9M10 14.8v.1" };
-const unsaved = [];
+const kind = (i) => (reviews[i]?.valid === false ? "void" : answers[i] === data.questions[i].answer ? "ok" : answers[i] === null ? "skip" : "no");
+const WORD = { ok: "知道", no: "答錯", skip: "不知道", none: "沒答", void: "題目有錯" };
+const VERDICT = { ok: "你知道這件事", no: "和你想的不一樣", skip: "現在你知道了", void: "題目有錯，這題不計分" };
+const PATHS = { ok: "M4 10.5l4 4 8-9", no: "M5 5l10 10M15 5L5 15", skip: "M7.4 7.3a2.7 2.7 0 1 1 3.9 2.5c-.8.5-1.3 1-1.3 1.9M10 14.8v.1", void: "M5.5 17V3.5h9.5l-2.5 3.5 2.5 3.5H5.5" };
+const unsaved = { option: new Set(), disputed: new Set() };
 let at = 0;
 // The earlier quiz being looked at, if any; at keeps the place in the current one.
 let opened = null;
@@ -437,13 +449,54 @@ let left = null;
 let fresh = -1;
 let graded = false;
 
-async function save(index, option) {
+async function save(index, change) {
   try {
-    const response = await fetch(location.href, { method: "POST", body: JSON.stringify({ index, option }), keepalive: true });
+    const response = await fetch(location.href, { method: "POST", body: JSON.stringify({ index, ...change }), keepalive: true });
     if (response.ok) return;
   } catch {}
-  unsaved.push(index + 1);
-  $("unsaved").replaceChildren(el("p", { textContent: `第 ${unsaved.join("、")} 題的答案沒有記錄下來。可以繼續作答。` }));
+  if (reviews[index]?.pending) reviewed({ index, error: "dyk 沒有收到你的異議。" });
+  unsaved[Object.keys(change)[0]].add(index + 1);
+  $("unsaved").replaceChildren(...[["option", "答案"], ["disputed", "異議"]].flatMap(([key, name]) =>
+    (unsaved[key].size === 0 ? [] : [el("p", { textContent: `第 ${[...unsaved[key]].join("、")} 題的${name}沒有記錄下來。可以繼續作答。` })])));
+}
+// Stays open as long as the page, and the server with it, so that the last answer can be disputed too.
+async function watch() {
+  try {
+    const response = await fetch(location.href, { method: "POST", body: JSON.stringify({ watch: true }) });
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let text = "";
+    for (let read = await reader.read(); !read.done; read = await reader.read()) {
+      const lines = (text + read.value).split("\n");
+      text = lines.pop();
+      for (const line of lines) reviewed(JSON.parse(line));
+    }
+  } catch {}
+  reviews.forEach((review, i) => review?.pending && reviewed({ index: i, error: "dyk 已經停止了。" }));
+}
+
+function reviewed({ index: i, ...review }) {
+  if (opened !== null) return void waiting.push({ index: i, ...review });
+  // A reloaded page has forgotten its answers, and must not learn this one before it asks.
+  if (!answered(i)) return;
+  reviews[i] = review;
+  if (at === i) return redraw();
+  if (disputed[i] || kind(i) === "void") news.add(i);
+  if (at === total) redraw();
+  else index($("plot")?.scrollLeft);
+  tellNews();
+}
+
+const found = ({ error, valid }) => (error !== undefined ? "查證沒有完成，這題照樣計分。" : valid === undefined ? "查證後還無法確定，這題照樣計分。" : valid ? "查證後，題目沒有錯。" : "查證後，題目有錯，這題不計分。");
+
+function tellNews() {
+  $("news").replaceChildren(...[...news].map((i) => el("p", {}, `第 ${i + 1} 題${found(reviews[i])}`, button("second", "看說明", () => go(i)))));
+}
+
+function objection(i) {
+  if (!disputed[i] || kind(i) === "void") return [];
+  const review = reviews[i];
+  const text = !review ? "你的異議已經記下來，分數不變。這次測驗不會查證，想知道結果可以請 agent 幫你查。" : review.pending ? "agent 正在讀程式碼查證，分數先不變。你可以繼續作答。" : `${found(review)}\n${review.error ?? review.reason}`;
+  return [el("h3", { className: "cap", textContent: "你的異議" }), el("p", { className: "why", textContent: text })];
 }
 
 function el(tag, props = {}, ...children) {
@@ -465,8 +518,10 @@ function icon(name) {
 }
 
 const button = (className, textContent, onclick) => el("button", { type: "button", className: "btn " + className, textContent, onclick });
-const outcome = (choice, answer, chosen) => {
+const outcome = (choice, answer, chosen, wrong) => {
   const right = choice === answer, mine = choice === chosen;
+  // Neither can be called right.
+  if (wrong) return { className: "option rest", mark: (right || mine) && el("span", { className: "badge void" }, [right && "題目的答案", mine && "你選的"].filter(Boolean).join("，")) };
   return { className: "option " + (right ? "is" : mine ? "mine" : "rest"),
     mark: (right || mine) && el("span", { className: "badge " + (right ? "ok" : "no") }, icon(right ? "ok" : "no"), right && mine ? "你選對了" : right ? "實際上" : "你選的") };
 };
@@ -505,21 +560,23 @@ function index(scrolled = 0) {
 }
 
 const when = (iso) => new Date(iso).toLocaleString("zh-Hant", { dateStyle: "long", timeStyle: "short" });
-const knownIn = (quiz) => quiz.questions.filter((q) => q.correct).length;
-const kindIn = (q) => (q.correct ? "ok" : q.chosen === null ? "skip" : "no");
+const kindIn = (q) => (q.valid === false ? "void" : q.correct ? "ok" : q.chosen === null ? "skip" : "no");
 
 function count(kinds, total) {
-  const counts = { ok: 0, skip: 0, no: 0, none: total - kinds.length };
+  const counts = { ok: 0, skip: 0, no: 0, none: total - kinds.length, void: 0 };
   for (const kind of kinds) counts[kind]++;
   return counts;
 }
 const countNow = () => count(data.questions.map((_, i) => kind(i)), total);
-const inWords = (counts) => Object.entries(counts).filter(([part, n]) => part !== "none" || n > 0).map(([part, n]) => `${WORD[part]} ${n} 題`);
+const counted = ({ ok, skip, no, none }) => ok + skip + no + none;
+const listed = (counts) => Object.entries(counts).filter(([part, n]) => !["none", "void"].includes(part) || n > 0);
+const inWords = (counts) => listed(counts).map(([part, n]) => `${WORD[part]} ${n} 題`);
 const part = (name) => el("span", { className: "part " + name });
+const tallied = (counts) => legend(listed(counts).map(([part]) => part), inWords(counts));
 const legend = (parts, words) => el("ul", { className: "legend" }, words.map((word, n) => el("li", {}, part(parts[n]), word)));
-const split = (counts, total) => el("div", { className: "split" }, Object.entries(counts).filter(([, n]) => n > 0).map(([name, n]) => {
+const split = (counts) => el("div", { className: "split" }, Object.entries(counts).filter(([name, n]) => name !== "void" && n > 0).map(([name, n]) => {
   const node = part(name);
-  node.style.flex = `0 0 ${(n / total) * 100}%`;
+  node.style.flex = `0 0 ${(n / counted(counts)) * 100}%`;
   return node;
 }));
 
@@ -537,9 +594,9 @@ function past() {
       el("div", { className: "plot", id: "plot" }, el("div", { className: "track" }, GRADES.map(({ from }) => placed(el("i"), from * 100)),
         el("ul", { className: "points" }, quizzes.map(({ startedAt, label, counts, total, now, shown, open }) => {
           // Rounded down like the results, so that the number never reaches a grade the person did not.
-          const percent = percentOf(counts.ok, total) + "%";
+          const percent = percentOf(counts.ok, counted(counts)) + "%";
           return el("li", {}, el("button", { type: "button", className: "visit", "aria-current": shown ? "true" : null, ariaLabel: `${now ? "這次，" : ""}${when(startedAt)}，${total} 題裡${inWords(counts).join("、")}，${percent}${counts.none > 0 ? "，沒答完" : ""}`, onclick: open, onfocus: showWhole },
-            split(counts, total), el("b", { textContent: percent }), el("span", { textContent: label })));
+            split(counts), el("b", { textContent: percent }), el("span", { textContent: label })));
         }))))),
     legend(["ok", "skip", "no", "none"], [WORD.ok, WORD.skip, WORD.no, ...(partial ? ["沒答完"] : [])]));
 }
@@ -560,20 +617,22 @@ function review(n) {
   $("view").className = "enter";
   const quiz = data.history[n];
   const unanswered = quiz.total - quiz.questions.length;
-  const heading = el("h1", { className: "score", tabIndex: -1, textContent: `${quiz.total} 件事裡，你知道 ${knownIn(quiz)} 件` });
   const counts = count(quiz.questions.map(kindIn), quiz.total);
-  $("view").replaceChildren(el("p", { className: "place", textContent: when(quiz.startedAt) + " 的測驗" }), heading, legend(Object.keys(counts), inWords(counts)),
+  const heading = el("h1", { className: "score", tabIndex: -1, textContent: `${counted(counts)} 件事裡，你知道 ${counts.ok} 件` });
+  $("view").replaceChildren(el("p", { className: "place", textContent: when(quiz.startedAt) + " 的測驗" }), heading, tallied(counts),
     ...(unanswered > 0 ? [el("p", { className: "why", textContent: `那次沒答完，還有 ${unanswered} 題沒答。之後可能會再考，所以不列在這裡。` })] : []),
     ...quiz.questions.map((q) => {
       const kind = kindIn(q);
       const choices = new Set([q.answer, q.chosen ?? q.answer, ...(q.distractors ?? [])]);
       return el("section", { className: "change" }, el("h2", { textContent: q.question }),
         el("ul", { className: "options" }, [...choices].map((choice) => {
-          const { className, mark } = outcome(choice, q.answer, q.chosen);
+          const { className, mark } = outcome(choice, q.answer, q.chosen, kind === "void");
           return el("li", {}, el("div", { className }, el("span", { className: "text", textContent: choice }), mark));
         })),
         el("p", { className: "verdict" }, icon(kind), kind === "skip" ? "你選了「我不知道」" : VERDICT[kind]),
-        q.explanation && el("p", { className: "why", textContent: q.explanation }));
+        kind !== "void" && q.explanation && el("p", { className: "why", textContent: q.explanation }),
+        kind === "void" && q.reason && el("p", { className: "why", textContent: q.reason }),
+        kind !== "void" && q.disputed && el("p", { className: "why", textContent: "你對答案有異議。" + (q.reason ? `${found(q)}\n${q.reason}` : q.valid ? found(q) : "還沒有查證出結論。") }));
     }));
   heading.focus({ preventScroll: true });
   scrollTo(0, 0);
@@ -599,23 +658,27 @@ function back() {
   // In a question a focused row would take the Enter that leads to the next one.
   const focus = at < total ? [...$("view").querySelectorAll("[tabindex='-1']")].at(-1) : document.querySelectorAll(".visit")[row];
   focus.focus({ preventScroll: true });
+  waiting.splice(0).forEach(reviewed);
 }
 
 // total is the results view.
 function go(i, answering = false) {
   opened = null;
   at = i;
+  news.delete(i);
+  tellNews();
   fresh = answering ? i : -1;
   index(i === total ? 0 : $("plot")?.scrollLeft);
   i < total ? question(i) : result();
   $("view").className = answering ? "reveal" : "enter";
   $("view").querySelectorAll(".options li, .change").forEach((node, n) => node.style.setProperty("--n", Math.min(n, 6)));
   $("stage").classList.toggle("final", i === total);
-  $("mascot").dataset.mood = i === total ? grade().mood : answered(i) ? kind(i) : "idle";
+  $("mascot").dataset.mood = i === total ? grade().mood : answered(i) && kind(i) !== "void" ? kind(i) : "idle";
   // Only an answer, and the first look at the results, get a reaction; going back finds the pose it left.
   $("mascot").classList.toggle("still", i === total ? graded : answered(i) && !answering);
   graded ||= i === total;
   scrollTo(0, 0);
+  waiting.splice(0).forEach(reviewed);
 }
 
 function question(i) {
@@ -636,17 +699,33 @@ function question(i) {
   const onward = done() < total ? "下一題" : "看結果";
   $("view").replaceChildren(place, heading,
     el("ol", { className: "options" }, order[i].map((choice, n) => {
-      const { className, mark } = outcome(choice, q.answer, answers[i]);
+      const { className, mark } = outcome(choice, q.answer, answers[i], kind(i) === "void");
       return el("li", {}, el("div", { className }, choiceParts(choice, n), mark));
     })),
-    verdict, el("p", { className: "why", textContent: q.explanation }), el("h3", { className: "cap", textContent: "出處" }), sources(q.commits),
-    el("div", { className: "acts" }, button("main", onward, next), el("p", { className: "keys" }, key("Enter"), onward)));
+    verdict, el("p", { className: "why", textContent: kind(i) === "void" ? reviews[i].reason : q.explanation }), ...objection(i), el("h3", { className: "cap", textContent: "出處" }), sources(q.commits),
+    el("div", { className: "acts" }, button("main", onward, next), el("p", { className: "keys" }, key("Enter"), onward),
+      data.record && kind(i) !== "void" && button("quiet", disputed[i] ? "收回異議" : "我對答案有異議", () => dispute(i))));
   verdict.focus({ preventScroll: true });
+}
+
+function dispute(i) {
+  disputed[i] = !disputed[i];
+  if (disputed[i] && data.reviews) reviews[i] = { pending: true };
+  save(i, { disputed: disputed[i] });
+  redraw();
+}
+
+/** Shows what changed without moving the person. */
+function redraw() {
+  const y = scrollY;
+  go(at);
+  $("view").className = "";
+  scrollTo({ top: y, behavior: "instant" });
 }
 
 function answer(i, choice) {
   answers[i] = choice;
-  if (data.record) save(i, choice);
+  if (data.record) save(i, { option: choice });
   go(i, true);
 }
 
@@ -663,15 +742,16 @@ const GRADES = [
   { from: .9, mood: "top", name: "瞭若指掌", advice: "這段時間的改動，你都跟上了。" },
 ];
 const knownCount = () => data.questions.filter((_, i) => known(i)).length;
-const share = () => knownCount() / total;
+const countedNow = () => counted(countNow());
+const share = () => (countedNow() === 0 ? 0 : knownCount() / countedNow());
 const grade = () => GRADES.findLast(({ from }) => share() >= from);
 // Rounded down, so that the number never says a grade the person did not reach. Multiplied first, because 29 / 50 * 100 is
 // just under 58.
 function percentOf(n, all) {
-  return Math.floor((n * 100) / all);
+  return all === 0 ? 0 : Math.floor((n * 100) / all);
 }
-const percentage = () => percentOf(knownCount(), total);
-const sentence = () => `${total} 件事裡，你知道 ${knownCount()} 件`;
+const percentage = () => percentOf(knownCount(), countedNow());
+const sentence = () => `${countedNow()} 件事裡，你知道 ${knownCount()} 件`;
 
 function countUp(node, to) {
   node.textContent = to;
@@ -690,7 +770,7 @@ function tally(heading) {
   const percent = percentage();
   const number = el("span");
   const counts = countNow();
-  const bar = split(counts, total);
+  const bar = split(counts);
   Object.assign(bar, { role: "img", ariaLabel: `答對率 ${percent}%` });
   bar.append(...GRADES.slice(1).map(({ from }) => {
     const mark = el("i");
@@ -700,7 +780,7 @@ function tally(heading) {
   if (!graded && !matchMedia("(prefers-reduced-motion: reduce)").matches) bar.animate({ clipPath: ["inset(0 100% 0 0)", "inset(0)"] }, { duration: 1100, easing: "cubic-bezier(.2, .8, .2, 1)" });
   countUp(number, percent);
   return el("div", { className: "tally" }, el("p", { className: "grade", textContent: name }),
-    el("p", { className: "percent", ariaHidden: "true" }, number, el("small", { textContent: "%" })), heading, bar, legend(Object.keys(counts), inWords(counts)), el("p", { className: "advice", textContent: advice }),
+    el("p", { className: "percent", ariaHidden: "true" }, number, el("small", { textContent: "%" })), heading, bar, tallied(counts), el("p", { className: "advice", textContent: advice }),
     button("second", "分享成績", sharePicture));
 }
 
@@ -735,7 +815,7 @@ async function sharePicture() {
   const person = await sticker(718);
   if ($("picture").open) return;
   const { name } = grade();
-  const counts = Object.entries(countNow()).filter(([k]) => k !== "none").map(([k, n]) => `${WORD[k]} ${n}`).join("、");
+  const counts = Object.entries(countNow()).filter(([k]) => k !== "none" && k !== "void").map(([k, n]) => `${WORD[k]} ${n}`).join("、");
   const canvas = el("canvas", { width: 1200, height: 630, role: "img" });
   const pen = canvas.getContext("2d");
   const write = (text, x, y, size) => {
@@ -805,17 +885,18 @@ function result() {
   const groups = data.summary.map((s, n) => ({ ...s, asked: questionsOf(n) }));
   const unmatched = questionsOf(-1);
   if (unmatched.length > 0) groups.push({ title: "其他題目", commits: [], asked: unmatched });
-  const misses = (group) => group.asked.filter((i) => !known(i)).length;
+  const missed = (i) => !known(i) && kind(i) !== "void";
+  const misses = (group) => group.asked.filter(missed).length;
   groups.sort((x, y) => misses(y) - misses(x));
   const heading = el("h1", { tabIndex: -1, textContent: sentence() });
   $("view").replaceChildren(tally(heading),
-    el("p", { className: "why", textContent: "下面是這段時間的全部改動，沒答對的排在前面。選一題可以回去看解說。" }),
+    el("p", { className: "why", textContent: "下面是這段時間的全部改動，沒答對的排在前面。選一題可以回去看解說。" + (data.record ? "看完後關掉這個頁面就好，程式會自己結束。" : "") }),
     ...groups.map(({ title, detail, commits, asked }) => el("section", { className: "change" },
       el("h2", { textContent: title }),
       detail && el("p", { textContent: detail }),
       asked.length === 0 ? el("p", { className: "unasked", textContent: data.questions.some((q) => shares({ commits }, q)) ? "相關的題目列在另一項改動下" : "這次沒有考到" }) :
       el("div", { className: "asked" }, asked.map((i) => el("button", { type: "button", className: "back", onclick: () => go(i) }, badge(i),
-        el("span", {}, el("span", { className: "was", textContent: data.questions[i].question }), !known(i) && el("strong", { textContent: data.questions[i].answer }))))),
+        el("span", {}, el("span", { className: "was", textContent: data.questions[i].question }), missed(i) && el("strong", { textContent: data.questions[i].answer }))))),
       commits.length > 0 && el("details", {}, el("summary", { textContent: commits.length + " 個 commit" }), sources(commits)))));
   heading.focus({ preventScroll: true });
 }
@@ -847,5 +928,6 @@ const day = (iso) => new Date(iso).toLocaleDateString("zh-Hant", { month: "numer
 $("repo").textContent = data.repo;
 $("when").textContent = `${day(data.since)} 至 ${day(data.until)}，${data.commitCount} 個 commit`;
 go(0);
+if (data.record) watch();
 </script>
 </html>

@@ -219,7 +219,31 @@ function saveConfig(f: ReturnType<typeof fixture>, content: string) {
   writeFileSync(configPath(f), content);
 }
 
-const answer = (url: string) => fetch(url, { method: "POST", headers: { origin: new URL(url).origin }, body: JSON.stringify({ index: 0, option: "right" }) });
+const post = (url: string, body: object, signal?: AbortSignal) => fetch(url, { method: "POST", headers: { origin: new URL(url).origin }, body: JSON.stringify(body), signal });
+const answer = (url: string, index = 0) => post(url, { index, option: "right" });
+const dispute = (url: string, index = 0) => post(url, { index, disputed: true });
+
+/** What the page does to hear of the reviews. */
+async function openPage(url: string) {
+  const leave = new AbortController();
+  const response = await post(url, { watch: true }, leave.signal);
+  const reader = response.body!.getReader();
+  let text = "";
+  return {
+    close: () => leave.abort(),
+    async next() {
+      while (!text.includes("\n")) text += new TextDecoder().decode((await reader.read()).value);
+      const [line, ...rest] = text.split("\n");
+      text = rest.join("\n");
+      return JSON.parse(line!);
+    },
+  };
+}
+
+function recordOf(f: ReturnType<typeof fixture>) {
+  const directory = join(f.state, "didyouknow", f.git("rev-list", "--max-parents=0", "HEAD"));
+  return JSON.parse(readFileSync(join(directory, readdirSync(directory)[0]!), "utf8"));
+}
 
 async function until(done: () => boolean) {
   for (const end = Date.now() + 60_000; !done() && Date.now() < end; ) await Bun.sleep(25);
@@ -456,6 +480,32 @@ for (const agent of ALL) {
     expect(f.calls()).toHaveLength(1);
   });
 
+  test(`${name} checks a disputed answer without being told it, and dyk ends once that is done`, async () => {
+    const f = fixture([{ answer: good }, { answer: '{"reason":"R","right":[3],"sure":true}' }, { answer: '{"reason":"SECRET-REASON","right":[2],"sure":true}' }], [agent]);
+    f.git("commit", "-q", "--allow-empty", "-m", "second");
+    const run = start(f, ["--model", "some-model"]);
+    const url = await run.url;
+    const page = await openPage(url);
+    await answer(url);
+    expect((await dispute(url)).status).toBe(204);
+    expect(await page.next()).toEqual({ index: 0, valid: false, reason: "SECRET-REASON" });
+    page.close();
+    expect(await run.exited).toBe(0);
+
+    const [first, refused, call] = f.calls();
+    expect(refused.stdin).not.toContain("right must be");
+    expect(call.stdin).toContain("right must be an array of numbers from 1 to 2");
+    expect(refused.stdin).toEndWith("Question: SECRET-QUESTION\n\n1. right\n2. wrong\n");
+    expect(refused.commits.commits.map((c: { subject: string }) => c.subject)).toEqual(["second"]);
+    if (first.schema) expect(refused.schema.required).toEqual(["reason", "right", "sure"]);
+    const settled = (made: { args: string[]; work: string }) => made.args.map((arg) => (arg.startsWith('{"type":"object"') ? "schema" : arg.replaceAll(made.work, "work")));
+    expect(settled(refused)).toEqual(settled(first));
+    expect(run.out.stderr).toContain(`${name} is checking the disputed question…`);
+    expect(run.out.stderr).not.toContain("SECRET");
+    expect(readdirSync(f.tmp)).toEqual([]);
+    expect(recordOf(f).questions[0]).toMatchObject({ chosen: "right", correct: true, disputed: true, valid: false, reason: "SECRET-REASON" });
+  });
+
   test(`a refused answer goes back to ${name} with the error, and the next one is used`, async () => {
     const f = fixture([{ answer: bad }, { answer: good }], [agent]);
     const run = start(f);
@@ -524,6 +574,64 @@ for (const [title, signal, code, step] of [
     expect(readdirSync(f.tmp)).toEqual([]);
   });
 }
+
+test("two disputed answers are checked one after the other, and also after the page has closed", async () => {
+  const two = JSON.stringify({ ...JSON.parse(good), questions: ["one", "two"].map((question) => ({ ...JSON.parse(good).questions[0], question })) });
+  const f = fixture([{ answer: two }, { answer: '{"reason":"R","right":[1],"sure":true}' }, { answer: '{"reason":"R","right":[],"sure":false}' }]);
+  const run = start(f);
+  const url = await run.url;
+  const page = await openPage(url);
+  for (const index of [0, 1]) await answer(url, index);
+  for (const index of [0, 1]) await dispute(url, index);
+  page.close();
+  expect(await run.exited).toBe(0);
+  expect(f.calls()).toHaveLength(3);
+  const [one, other] = recordOf(f).questions;
+  expect(one).toMatchObject({ disputed: true, valid: true });
+  expect(other).toMatchObject({ disputed: true, reason: "R" });
+  expect(other).not.toHaveProperty("valid");
+});
+
+test("when a review fails, the page and the terminal get the agent's message, and disputing again starts over", async () => {
+  const unusable = ['{"reason":"","right":[1],"sure":true}', '{"reason":"R","right":[1]}', "null"].map((text) => ({ answer: text }));
+  const f = fixture([{ answer: good }, { fail: "Usage limit" }, ...unusable, { answer: '{"reason":"R","right":[1],"sure":true}' }]);
+  const run = start(f);
+  const url = await run.url;
+  const page = await openPage(url);
+  await answer(url);
+  await dispute(url);
+  expect(await page.next()).toEqual({ index: 0, error: "Codex failed (1): Usage limit" });
+  expect(run.out.stderr).toContain("Question 1 could not be checked: Codex failed (1): Usage limit\n");
+  await dispute(url);
+  expect((await page.next()).error).toStartWith("Codex wrote no usable review in 3 runs.");
+  await dispute(url);
+  const found = { index: 0, valid: true, reason: "R" };
+  expect(await page.next()).toEqual(found);
+  // What was found is told again and not looked for again.
+  await dispute(url);
+  expect(await page.next()).toEqual(found);
+  expect(f.calls()).toHaveLength(6);
+  page.close();
+  expect(await run.exited).toBe(0);
+});
+
+test("Ctrl-C during a review stops the agent and leaves no file", async () => {
+  const f = fixture([{ answer: good }, { hang: true }]);
+  const run = start(f);
+  const url = await run.url;
+  const page = await openPage(url);
+  await answer(url);
+  await dispute(url);
+  // A second dispute while the first is being checked does not start another.
+  await dispute(url);
+  const pids = await agentPids(f);
+  run.child.kill("SIGINT");
+  expect(await run.exited).toBe(130);
+  page.close();
+  await until(() => pids.every(gone));
+  expect(f.calls()).toHaveLength(2);
+  expect(readdirSync(f.tmp)).toEqual([]);
+});
 
 test("a signal that arrives before the agent starts keeps it from starting", async () => {
   const f = fixture();

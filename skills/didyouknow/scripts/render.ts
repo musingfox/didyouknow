@@ -6,11 +6,14 @@ export interface EarlierQuiz {
   startedAt: string;
   total: number;
   /** only the answered ones: the next quiz may ask the others again */
-  questions: { question: string; answer: string; chosen: string | null; correct: boolean; explanation?: string; distractors?: string[] }[];
+  questions: { question: string; answer: string; chosen: string | null; correct: boolean; disputed?: boolean; valid?: boolean; reason?: string; explanation?: string; distractors?: string[] }[];
 }
 
-/** With earlier quizzes, even none, the page is one that serve records; without, it is a file people share. */
-export async function render(collection: Collection, input: unknown, history?: EarlierQuiz[]): Promise<string> {
+/**
+ * With earlier quizzes, even none, the page is one that serve records; without, it is a file people share. reviews says
+ * whether a disputed question is checked.
+ */
+export async function render(collection: Collection, input: unknown, history?: EarlierQuiz[], reviews = false): Promise<string> {
   const { summary, questions } = parseQuiz(input, collection);
   const short = <T extends { commits: { sha: string; subject: string }[] }>(item: T) =>
     ({ ...item, commits: item.commits.map((c) => ({ ...c, sha: c.sha.slice(0, 10) })) });
@@ -20,6 +23,7 @@ export async function render(collection: Collection, input: unknown, history?: E
     until: collection.until,
     commitCount: collection.commits.length,
     record: history !== undefined,
+    reviews,
     history,
     summary: summary.map(short),
     questions: questions.map(short),
@@ -28,6 +32,8 @@ export async function render(collection: Collection, input: unknown, history?: E
   const json = JSON.stringify(data).replaceAll("<", "\\x3c");
   return template.replace("__QUIZ_DATA__", () => json);
 }
+
+export type Question = ReturnType<typeof parseQuiz>["questions"][number];
 
 export function parseQuiz(input: unknown, collection: Collection) {
   const root = object(input, "quiz");

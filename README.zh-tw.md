@@ -72,7 +72,7 @@ npx --prefix / dyk-quiz
 
 - agent 會把讀到的 commit 和 diff 傳給它自己的模型供應商。
 - 測驗頁在你的電腦上執行，不會上傳任何東西。作答紀錄存在 `~/.local/state/didyouknow/`。
-- agent 可能出錯，有疑問時請查看題目附上的 commit。
+- agent 可能出錯，有疑問時請查看題目附上的 commit。不同意答案時，按「我對答案有異議」：`dyk` 會讓 agent 對照程式碼查證，確定題目有錯就不計分。skill 目前只會記錄下來。
 
 各 agent 的權限、紀錄同步和疑難排解，請看[參考文件（英文）](https://github.com/musingfox/didyouknow/blob/main/docs/reference.md)。
 

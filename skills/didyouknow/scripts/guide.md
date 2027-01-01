@@ -22,7 +22,8 @@ Write a quiz that shows them which behaviour and decisions they are unaware of.
    the explanation goes too far. Words such as all, only, never and no are the usual mistakes. Narrow
    the claim, or drop the question.
 6. Run `didyouknow serve commits.json quiz.json` in the background and leave it running. It prints one
-   URL and records the answers; it exits by itself when the quiz is finished or after an hour unused.
+   URL and records the answers; it exits by itself once the quiz is finished and its page is closed,
+   or after an hour unused.
    If it reports an error in quiz.json, fix the file and run it again.
 7. Give the person the URL. Do not reveal questions, answers or the summary in your reply.
    If serve fails for any other reason, run `didyouknow render commits.json quiz.json > quiz.html`,

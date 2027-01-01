@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { spawn, type ChildProcess } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -10,6 +10,21 @@ import { render } from "../skills/didyouknow/scripts/render.ts";
 setDefaultTimeout(120_000);
 
 const cli = join(import.meta.dir, "../skills/didyouknow/scripts/cli.ts");
+/** serve with a review that waits for a file named after the question, and finds what is in it. */
+const reviewing = `
+  import { existsSync, readFileSync } from "node:fs";
+  import { serve } from ${JSON.stringify(join(import.meta.dir, "../skills/didyouknow/scripts/serve.ts"))};
+  const [commits, quiz, state, home] = process.argv.slice(1);
+  const read = (path) => JSON.parse(readFileSync(path, "utf8"));
+  const review = async ({ question }) => {
+    const path = home + "/" + question;
+    while (!existsSync(path)) await new Promise((resolve) => setTimeout(resolve, 20));
+    const found = read(path);
+    if (found.fail) throw new Error(found.fail);
+    return found;
+  };
+  console.log(await serve(read(commits), read(quiz), state, { review }));
+`;
 const sha = "a".repeat(40);
 const collection: Collection = {
   repo: "/work/project",
@@ -41,7 +56,7 @@ async function offline(quiz: unknown) {
   return pathToFileURL(path).href;
 }
 
-async function served(quiz: unknown, { from = collection, earlier = [] as unknown[] } = {}) {
+async function served(quiz: unknown, { from = collection, earlier = [] as unknown[], reviews = false } = {}) {
   const home = mkdtempSync(join(work, "served-"));
   const directory = join(home, "didyouknow", from.root!);
   mkdirSync(directory, { recursive: true });
@@ -49,7 +64,8 @@ async function served(quiz: unknown, { from = collection, earlier = [] as unknow
   const [commitsPath, quizPath] = [join(home, "commits.json"), join(home, "quiz.json")];
   writeFileSync(commitsPath, JSON.stringify(from));
   writeFileSync(quizPath, JSON.stringify(quiz));
-  const server = spawn("node", [cli, "serve", commitsPath, quizPath], { stdio: ["ignore", "pipe", "inherit"], env: { ...process.env, XDG_STATE_HOME: home, XDG_CONFIG_HOME: home } });
+  const args = reviews ? ["--input-type=module", "-e", reviewing, commitsPath, quizPath, join(home, "didyouknow"), home] : [cli, "serve", commitsPath, quizPath];
+  const server = spawn("node", args, { stdio: ["ignore", "pipe", "inherit"], env: { ...process.env, XDG_STATE_HOME: home, XDG_CONFIG_HOME: home } });
   servers.push(server);
   const exited = new Promise((resolve) => server.on("exit", resolve));
   const url = await new Promise<string>((resolve, reject) => {
@@ -61,7 +77,12 @@ async function served(quiz: unknown, { from = collection, earlier = [] as unknow
     const name = readdirSync(directory).find((n) => n.endsWith(".json") && !n.startsWith("earlier-"));
     return name && JSON.parse(readFileSync(join(directory, name), "utf8"));
   };
-  return { url, directory, server, exited, recorded };
+  // Renamed into place, so that it is never read half written.
+  const find = (question: string, found: object) => {
+    writeFileSync(join(home, "found"), JSON.stringify(found));
+    renameSync(join(home, "found"), join(home, question));
+  };
+  return { url, directory, server, exited, recorded, find };
 }
 
 async function eventually(check: () => void | Promise<void>) {
@@ -146,7 +167,9 @@ async function visit(url: string, act: (page: Page) => Promise<void>, failedRequ
   expect(requests).toContain(url);
   expect(requests.filter((to) => to !== url && !/^(data|blob):/.test(to))).toEqual([]);
   await eventually(() => expect(errors.length).toBeGreaterThanOrEqual(failedRequests.length));
-  expect(errors).toEqual(failedRequests.map((reason) => `Failed to load resource: ${reason}`));
+  // How Chrome reports the request a stopped server held open depends on the platform.
+  const reported = errors.map((error) => (typeof error === "string" ? error.replace(/ERR_(INCOMPLETE_CHUNKED_ENCODING|EMPTY_RESPONSE|CONNECTION_RESET)/, "ERR_CONNECTION_REFUSED") : error));
+  expect(reported).toEqual(failedRequests.map((reason) => `Failed to load resource: ${reason}`));
 }
 
 test("a right answer, a wrong answer and 我不知道 are shown and recorded as three different things", async () => {
@@ -173,6 +196,114 @@ test("a right answer, a wrong answer and 我不知道 are shown and recorded as 
   });
   expect(await exited).toBe(0);
   expect(recorded().finishedAt).not.toBeNull();
+});
+
+test("a disputed answer counts as before until the review finds the question wrong, and what it finds is shown", async () => {
+  const { url, recorded, exited, find } = await served(quizOf(5), { reviews: true });
+  await visit(url, async (page) => {
+    for (let n = 1; n <= 4; n++) {
+      await page.answer("wrong");
+      await page.click(".btn", "我對答案有異議");
+      expect(await page.shown(".verdict, .why")).toEqual(["和你想的不一樣", `reason ${n}`, "agent 正在讀程式碼查證，分數先不變。你可以繼續作答。"]);
+      await page.press("Enter");
+    }
+    find("question 1", { valid: false, reason: "found 1" });
+    await eventually(async () => expect(await page.shown("#news p")).toEqual(["第 1 題查證後，題目有錯，這題不計分。 看說明"]));
+    expect(await page.shown("h1")).toEqual(["question 5"]);
+    await page.answer("right");
+    await page.press("Enter");
+    expect(await page.shown(".tally h1, .tally .legend li")).toEqual(["4 件事裡，你知道 1 件", "知道 1 題", "不知道 0 題", "答錯 3 題", "題目有錯 1 題"]);
+    expect(await page.names(".tally .split")).toEqual(["答對率 25%"]);
+    expect(await page.shown(".back")).toContain("題目有錯 question 1");
+
+    await page.click("#news .btn", "看說明");
+    expect(await page.shown("#news p")).toEqual([]);
+    expect(await page.shown(".verdict, .why")).toEqual(["題目有錯，這題不計分", "found 1"]);
+    expect(await page.options()).toEqual(["other", "right 題目的答案", "wrong 你選的"]);
+    expect((await page.shown(".btn")).filter((text) => text.includes("異議"))).toEqual([]);
+
+    const shows = [{ found: { valid: true, reason: "found 2" }, text: "查證後，題目沒有錯。 found 2" }, { found: { reason: "found 3" }, text: "查證後還無法確定，這題照樣計分。 found 3" }, { found: { fail: "no model" }, text: "查證沒有完成，這題照樣計分。 no model" }];
+    for (const [n, { found, text }] of shows.entries()) {
+      await page.press("j");
+      find(`question ${n + 2}`, found);
+      await eventually(async () => expect(await page.shown(".verdict, .why")).toEqual(["和你想的不一樣", `reason ${n + 2}`, text]));
+    }
+    await page.press("Enter");
+    expect(await page.shown(".tally h1")).toEqual(["4 件事裡，你知道 1 件"]);
+    await page.view.navigate("about:blank");
+  });
+  expect(await exited).toBe(0);
+  const kept = recorded().questions.map(({ chosen, disputed, valid, reason }: Record<string, unknown>) => ({ chosen, disputed, valid, reason }));
+  expect(kept).toEqual([{ chosen: "wrong", disputed: true, valid: false, reason: "found 1" }, { chosen: "wrong", disputed: true, valid: true, reason: "found 2" }, { chosen: "wrong", disputed: true, reason: "found 3" }, { chosen: "wrong", disputed: true }, { chosen: "right" }]);
+});
+
+test("a review that ends while the results or an earlier quiz are open changes the score, and withdrawing brings no news", async () => {
+  const { url, find } = await served(quizOf(3), {
+    reviews: true,
+    earlier: [{ startedAt: "2020-01-15T12:00:00.000Z", questions: [
+      { question: "wrong question", answer: "right", chosen: "wrong", correct: false, disputed: true, valid: false, reason: "why wrong", explanation: "not so" },
+      { question: "open question", answer: "right", chosen: "right", correct: true, disputed: true },
+      { question: "unsettled question", answer: "right", chosen: "right", correct: true, disputed: true, reason: "why open" },
+      { question: "sound question", answer: "right", chosen: "right", correct: true, disputed: true, valid: true },
+    ] }],
+  });
+  await visit(url, async (page) => {
+    for (const again of [false, false, true]) {
+      await page.answer("wrong");
+      await page.click(".btn", "我對答案有異議");
+      if (again) await page.click(".btn", "收回異議");
+      await page.press("Enter");
+    }
+    expect(await page.shown(".tally h1")).toEqual(["3 件事裡，你知道 0 件"]);
+    find("question 3", { valid: true, reason: "found 3" });
+    find("question 1", { valid: false, reason: "found 1" });
+    await eventually(async () => expect(await page.shown(".tally h1")).toEqual(["2 件事裡，你知道 0 件"]));
+
+    await page.click(".visit", "100%");
+    expect(await page.shown("h1, .change .verdict, .why")).toEqual(["3 件事裡，你知道 3 件", "題目有錯，這題不計分", "why wrong", "你知道這件事", "你對答案有異議。還沒有查證出結論。", "你知道這件事", "你對答案有異議。查證後還無法確定，這題照樣計分。 why open", "你知道這件事", "你對答案有異議。查證後，題目沒有錯。"]);
+    find("question 2", { valid: false, reason: "found 2" });
+    await Bun.sleep(200);
+    expect(await page.shown("h1")).toEqual(["3 件事裡，你知道 3 件"]);
+    await page.press("Escape");
+    await eventually(async () => expect(await page.shown(".tally h1")).toEqual(["1 件事裡，你知道 0 件"]));
+    expect(await page.shown("#news p")).toEqual(["第 1 題查證後，題目有錯，這題不計分。 看說明", "第 2 題查證後，題目有錯，這題不計分。 看說明"]);
+  });
+});
+
+test("without a review a dispute is only recorded, and an offline page takes none", async () => {
+  const { url, recorded } = await served(quizOf(1));
+  await visit(url, async (page) => {
+    await page.answer("wrong");
+    await page.click(".btn", "我對答案有異議");
+    expect(await page.shown(".why")).toEqual(["reason 1", "你的異議已經記下來，分數不變。這次測驗不會查證，想知道結果可以請 agent 幫你查。"]);
+    await eventually(() => expect(recorded().questions[0].disputed).toBe(true));
+    await page.press("Enter");
+    expect(await page.shown(".tally h1")).toEqual(["1 件事裡，你知道 0 件"]);
+    expect((await page.shown(".tally + .why"))[0]).toEndWith("看完後關掉這個頁面就好，程式會自己結束。");
+  });
+  await visit(await offline(quizOf(1)), async (page) => {
+    await page.answer("wrong");
+    expect(await page.shown(".acts .btn")).toEqual(["看結果"]);
+    await page.press("Enter");
+    expect((await page.shown(".tally + .why"))[0]).toEndWith("選一題可以回去看解說。");
+  });
+});
+
+test("the person is told when a dispute was not saved, or its review was cut off", async () => {
+  const { url, server, exited } = await served(quizOf(2), { reviews: true });
+  await visit(url, async (page) => {
+    await page.answer("right");
+    await page.click(".btn", "我對答案有異議");
+    await page.press("Enter");
+    await page.answer("right");
+    await eventually(async () => expect(await page.shown("[role=alert]")).toEqual([""]));
+    server.kill();
+    await exited;
+    await eventually(async () => expect(await page.shown("#news p")).toEqual(["第 1 題查證沒有完成，這題照樣計分。 看說明"]));
+    await page.click(".btn", "我對答案有異議");
+    await eventually(async () => expect(await page.shown("[role=alert]")).toEqual(["第 2 題的異議沒有記錄下來。可以繼續作答。"]));
+    expect(await page.shown(".why")).toEqual(["reason 2", "查證沒有完成，這題照樣計分。 dyk 沒有收到你的異議。"]);
+  }, ["net::ERR_CONNECTION_REFUSED", "net::ERR_CONNECTION_REFUSED"]);
 });
 
 test("HTML in the quiz, the commits and the earlier quizzes is shown as text and runs nothing", async () => {
@@ -273,7 +404,7 @@ test("the person is told which answers were not saved, and can go on", async () 
     await eventually(async () => expect(await page.shown("[role=alert]")).toEqual(["第 1、3 題的答案沒有記錄下來。可以繼續作答。"]));
     await page.press("Enter");
     expect(await page.shown(".tally h1")).toEqual(["3 件事裡，你知道 3 件"]);
-  }, ["the server responded with a status of 500 (Internal Server Error)", "net::ERR_CONNECTION_REFUSED"]);
+  }, ["the server responded with a status of 500 (Internal Server Error)", "net::ERR_CONNECTION_REFUSED", "net::ERR_CONNECTION_REFUSED"]);
 });
 
 test("the offline page works without a server and tries to save nothing", async () => {
